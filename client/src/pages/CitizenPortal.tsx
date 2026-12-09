@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { CITIZEN_I18N, LangCode } from '../i18n/translations';
+import { useLocationSearch } from '../hooks/useLocationSearch';
 import { apiFetch } from '../services/api';
 import { Shelter } from '../types';
 
@@ -30,14 +31,6 @@ interface QueuedSos {
   lng: number;
   locationPermission: boolean;
   queuedAt: string;
-}
-
-interface LocationOption {
-  name: string;
-  state: string;
-  lat: number;
-  lng: number;
-  kind: string;
 }
 
 const OFFLINE_QUEUE_KEY = 'reliefai_offline_sos_queue';
@@ -65,9 +58,14 @@ export const CitizenPortal: React.FC<{ onSosSubmitted?: () => void }> = ({ onSos
   });
 
   const [region, setRegion] = useState('Lanka Island Villages');
-  const [locResults, setLocResults] = useState<LocationOption[]>([]);
-  const [showLocDropdown, setShowLocDropdown] = useState(false);
-  const locDebounceRef = useRef<number | null>(null);
+  const {
+    results: locResults,
+    showDropdown: showLocDropdown,
+    setShowDropdown: setShowLocDropdown,
+    dropdownRef: locDropdownRef,
+    searchNow: searchIndiaLocations,
+    scheduleSearch: scheduleLocationSearch,
+  } = useLocationSearch(offlineMode);
 
   const [description, setDescription] = useState('');
   const [peopleCount, setPeopleCount] = useState(4);
@@ -80,9 +78,11 @@ export const CitizenPortal: React.FC<{ onSosSubmitted?: () => void }> = ({ onSos
   const [voiceName, setVoiceName] = useState<string | null>(null);
   const [recording, setRecording] = useState(false);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
 
   const [submitting, setSubmitting] = useState(false);
   const [submitSuccess, setSubmitSuccess] = useState<{ trackingCode: string; aiSeverity: string } | null>(null);
+  const [offlineQueuedMsg, setOfflineQueuedMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const [trackCode, setTrackCode] = useState('SOS-LK-901');
@@ -104,9 +104,15 @@ export const CitizenPortal: React.FC<{ onSosSubmitted?: () => void }> = ({ onSos
     } catch {
       const cached = localStorage.getItem(SHELTER_CACHE_KEY);
       if (cached) {
-        const parsed = JSON.parse(cached) as { data: Shelter[] };
-        setShelters(parsed.data);
-        setSheltersFromCache(true);
+        try {
+          const parsed = JSON.parse(cached) as { data?: Shelter[] };
+          if (Array.isArray(parsed.data)) {
+            setShelters(parsed.data);
+            setSheltersFromCache(true);
+          }
+        } catch {
+          // Ignore malformed cached shelter payload
+        }
       }
     }
   };
@@ -123,6 +129,14 @@ export const CitizenPortal: React.FC<{ onSosSubmitted?: () => void }> = ({ onSos
     return () => {
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
+      if (mediaRecorderRef.current) {
+        mediaRecorderRef.current.onstop = null;
+        if (mediaRecorderRef.current.state !== 'inactive') {
+          mediaRecorderRef.current.stop();
+        }
+      }
+      mediaStreamRef.current?.getTracks().forEach((tr) => tr.stop());
+      mediaStreamRef.current = null;
     };
   }, []);
 
@@ -134,23 +148,9 @@ export const CitizenPortal: React.FC<{ onSosSubmitted?: () => void }> = ({ onSos
     });
   };
 
-  const searchIndiaLocations = async (q: string) => {
-    if (offlineMode) return;
-    try {
-      const res = await apiFetch<{ results: LocationOption[] }>(`/locations/search?q=${encodeURIComponent(q.trim())}`);
-      setLocResults(res.results);
-      setShowLocDropdown(true);
-    } catch {
-      setLocResults([]);
-    }
-  };
-
   const handleRegionInput = (val: string) => {
     setRegion(val);
-    if (locDebounceRef.current) window.clearTimeout(locDebounceRef.current);
-    locDebounceRef.current = window.setTimeout(() => {
-      searchIndiaLocations(val);
-    }, 240);
+    scheduleLocationSearch(val, 'all', 240);
   };
 
   const toggleSupply = (key: string) => {
@@ -182,6 +182,7 @@ export const CitizenPortal: React.FC<{ onSosSubmitted?: () => void }> = ({ onSos
     }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      mediaStreamRef.current = stream;
       const mr = new MediaRecorder(stream);
       const chunks: BlobPart[] = [];
       mr.ondataavailable = (e) => {
@@ -191,6 +192,7 @@ export const CitizenPortal: React.FC<{ onSosSubmitted?: () => void }> = ({ onSos
         setVoiceBlob(new Blob(chunks, { type: 'audio/webm' }));
         setVoiceName('Recorded Voice SOS');
         stream.getTracks().forEach((tr) => tr.stop());
+        mediaStreamRef.current = null;
       };
       mr.start();
       mediaRecorderRef.current = mr;
@@ -210,6 +212,7 @@ export const CitizenPortal: React.FC<{ onSosSubmitted?: () => void }> = ({ onSos
     setSubmitting(true);
     setError(null);
     setSubmitSuccess(null);
+    setOfflineQueuedMsg(null);
 
     const finalDesc = isOneClick
       ? description.trim() || 'URGENT ONE-CLICK SOS: Immediate flood rescue, drinking water, and medical assistance needed.'
@@ -236,6 +239,7 @@ export const CitizenPortal: React.FC<{ onSosSubmitted?: () => void }> = ({ onSos
         queuedAt: new Date().toISOString(),
       });
       setDescription('');
+      setOfflineQueuedMsg(`SOS saved locally to Offline Queue for ${region}. It will sync once connectivity returns.`);
       setSubmitting(false);
       return;
     }
@@ -408,9 +412,10 @@ export const CitizenPortal: React.FC<{ onSosSubmitted?: () => void }> = ({ onSos
           </button>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-            <div className="md:col-span-1 relative">
-              <label className="block text-xs font-medium text-slate-300 mb-1">{t.regionLabel}</label>
+            <div ref={locDropdownRef} className="md:col-span-1 relative">
+              <label htmlFor="citizen-region-input" className="block text-xs font-medium text-slate-300 mb-1">{t.regionLabel}</label>
               <input
+                id="citizen-region-input"
                 type="text"
                 value={region}
                 onFocus={() => searchIndiaLocations(region)}
@@ -441,8 +446,9 @@ export const CitizenPortal: React.FC<{ onSosSubmitted?: () => void }> = ({ onSos
               )}
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1">{t.peopleLabel}</label>
+              <label htmlFor="citizen-people-input" className="block text-xs font-medium text-slate-300 mb-1">{t.peopleLabel}</label>
               <input
+                id="citizen-people-input"
                 type="number"
                 min={1}
                 value={peopleCount}
@@ -451,8 +457,9 @@ export const CitizenPortal: React.FC<{ onSosSubmitted?: () => void }> = ({ onSos
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1">{t.vulnerableLabel}</label>
+              <label htmlFor="citizen-vulnerable-input" className="block text-xs font-medium text-slate-300 mb-1">{t.vulnerableLabel}</label>
               <input
+                id="citizen-vulnerable-input"
                 type="number"
                 min={0}
                 value={vulnerableCount}
@@ -463,8 +470,9 @@ export const CitizenPortal: React.FC<{ onSosSubmitted?: () => void }> = ({ onSos
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1">{t.emergencyDesc}</label>
+            <label htmlFor="citizen-desc-input" className="block text-xs font-medium text-slate-300 mb-1">{t.emergencyDesc}</label>
             <textarea
+              id="citizen-desc-input"
               rows={3}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
@@ -525,6 +533,7 @@ export const CitizenPortal: React.FC<{ onSosSubmitted?: () => void }> = ({ onSos
                 type="button"
                 onClick={() => setPhotoFile(null)}
                 title="Remove photo"
+                aria-label="Remove attached photo"
                 className="p-1.5 rounded bg-slate-800 text-slate-300 hover:text-rose-400 cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
@@ -564,10 +573,16 @@ export const CitizenPortal: React.FC<{ onSosSubmitted?: () => void }> = ({ onSos
             </label>
           </div>
 
-          {error && <div className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300">{error}</div>}
+          {error && <div role="alert" aria-live="assertive" className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300">{error}</div>}
+
+          {offlineQueuedMsg && (
+            <div role="status" aria-live="polite" className="p-3.5 rounded-xl bg-amber-500/15 border border-amber-500/40 text-xs text-amber-200">
+              {offlineQueuedMsg}
+            </div>
+          )}
 
           {submitSuccess && (
-            <div className="p-4 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-sm text-emerald-200 space-y-1">
+            <div role="status" aria-live="polite" className="p-4 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-sm text-emerald-200 space-y-1">
               <div className="font-bold flex items-center gap-2">
                 <CheckCircle2 className="w-5 h-5 text-emerald-400" />
                 SOS Received! Tracking Code: <span className="font-mono text-white">{submitSuccess.trackingCode}</span>
@@ -594,7 +609,9 @@ export const CitizenPortal: React.FC<{ onSosSubmitted?: () => void }> = ({ onSos
           <div className="rounded-2xl border border-slate-800 bg-[#0b152b] p-5 space-y-3">
             <h3 className="text-sm font-bold text-white">{t.trackTitle}</h3>
             <form onSubmit={handleTrack} className="flex gap-2">
+              <label htmlFor="citizen-track-input" className="sr-only">{t.trackPlaceholder}</label>
               <input
+                id="citizen-track-input"
                 type="text"
                 value={trackCode}
                 onChange={(e) => setTrackCode(e.target.value)}

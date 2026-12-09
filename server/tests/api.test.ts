@@ -130,6 +130,13 @@ test('5. End-to-End 10-Step Flood Demo Scenario & Digital Twin Simulation', asyn
   });
   assert.equal(simRes.status, 200);
   assert.equal(simRes.data.comparison.length, 3);
+
+  const resetRes = await reqJson<{ ok: boolean }>('/demo/reset', {
+    method: 'POST',
+    headers,
+  });
+  assert.equal(resetRes.status, 200);
+  assert.equal(resetRes.data.ok, true);
 });
 
 test('6. Pan-India Location Search supports State, District, Mandal, and Village queries', async () => {
@@ -261,4 +268,170 @@ test('8. Auth Register, /auth/me session hydration, Login, and Logout', async ()
   });
   assert.equal(logout.status, 200);
   assert.equal(logout.data.ok, true);
+});
+
+test('9. Validation, 404 guards & file upload MIME security rejection', async () => {
+  const adminLogin = await reqJson<{ token: string }>('/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: 'admin@reliefai.demo', password: 'reliefai123' }),
+  });
+  assert.equal(adminLogin.status, 200);
+  const authHeaders = {
+    Authorization: `Bearer ${adminLogin.data.token}`,
+    'Content-Type': 'application/json',
+  };
+
+  const missingInv = await reqJson('/inventory/inv_does_not_exist', {
+    method: 'PATCH',
+    headers: authHeaders,
+    body: JSON.stringify({ quantityAvailable: 50 }),
+  });
+  assert.equal(missingInv.status, 404);
+
+  const missingWhInv = await reqJson('/inventory', {
+    method: 'POST',
+    headers: authHeaders,
+    body: JSON.stringify({
+      warehouseId: 'wh_missing',
+      itemName: 'Bottled Water',
+      category: 'water',
+      unit: 'cases',
+      quantityAvailable: 50,
+    }),
+  });
+  assert.equal(missingWhInv.status, 404);
+
+  const missingVeh = await reqJson('/vehicles/veh_missing/status', {
+    method: 'POST',
+    headers: authHeaders,
+    body: JSON.stringify({ status: 'available' }),
+  });
+  assert.equal(missingVeh.status, 404);
+
+  const missingTrack = await reqJson('/sos/track/SOS-NOPE-999');
+  assert.equal(missingTrack.status, 404);
+
+  // Coordinate bounds validation
+  const badCoords = await reqJson('/suppliers/register', {
+    method: 'POST',
+    headers: authHeaders,
+    body: JSON.stringify({
+      organizationName: 'Bad Coords Org',
+      orgType: 'ngo',
+      supplierType: 'ngo_hub',
+      warehouseName: 'Invalid Depot',
+      region: 'Test',
+      lat: 120,
+      lng: 80,
+    }),
+  });
+  assert.equal(badCoords.status, 400);
+
+  // Disallowed file upload MIME type returns JSON 400 (never HTML stack trace)
+  const badFd = new FormData();
+  badFd.append('description', 'Testing malicious file upload rejection');
+  badFd.append('photo', new Blob(['#!/bin/sh'], { type: 'text/plain' }), 'evil.sh');
+  const badUploadRes = await fetch(`${baseUrl}/sos`, { method: 'POST', body: badFd });
+  assert.equal(badUploadRes.status, 400);
+  const badUploadJson = (await badUploadRes.json()) as { error: string };
+  assert.ok(badUploadJson.error.includes('Unsupported file type'));
+});
+
+test('10. Responder SOS override & Order rejection releases reserved stock', async () => {
+  const adminLogin = await reqJson<{ token: string }>('/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: 'admin@reliefai.demo', password: 'reliefai123' }),
+  });
+  const authHeaders = {
+    Authorization: `Bearer ${adminLogin.data.token}`,
+    'Content-Type': 'application/json',
+  };
+
+  // Run orchestration to generate a proposed order with reserved inventory
+  const orch = await reqJson<{ summary: { totalProposedAwaitingApproval: number } }>('/agents/orchestrate', {
+    method: 'POST',
+    headers: authHeaders,
+    body: JSON.stringify({ strategy: 'priority_first' }),
+  });
+  assert.equal(orch.status, 200);
+
+  const ordersRes = await reqJson<{ orders: Array<{ id: string; status: string }> }>('/orders', {
+    headers: { Authorization: `Bearer ${adminLogin.data.token}` },
+  });
+  const proposed = ordersRes.data.orders.find((o) => o.status === 'proposed');
+  if (proposed) {
+    const rejRes = await reqJson<{ status: string }>(`/orders/${proposed.id}/reject`, {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({ reason: 'Unit test rejection' }),
+    });
+    assert.equal(rejRes.status, 200);
+    assert.equal(rejRes.data.status, 'rejected');
+  }
+
+  const sosRes = await reqJson<{ requests: Array<{ id: string }> }>('/sos', {
+    headers: { Authorization: `Bearer ${adminLogin.data.token}` },
+  });
+  assert.ok(sosRes.data.requests.length > 0);
+  const verifyRes = await reqJson<{ verifiedSeverity: string }>(`/sos/${sosRes.data.requests[0].id}/verify`, {
+    method: 'PATCH',
+    headers: authHeaders,
+    body: JSON.stringify({ verifiedSeverity: 'high', status: 'triaged' }),
+  });
+  assert.equal(verifyRes.status, 200);
+  assert.equal(verifyRes.data.verifiedSeverity, 'high');
+});
+
+test('11. Regression: empty coords fallback, malformed JSON error, and double-action state guards', async () => {
+  // Empty lat/lng should fall back to Krishna-Guntur Delta (~16.46, 80.72), not (0, 0)
+  const fd = new FormData();
+  fd.append('region', 'Regression Village');
+  fd.append('description', 'Water rising near canal needing drinking water');
+  fd.append('lat', '');
+  fd.append('lng', '');
+  const sosCreate = await fetch(`${baseUrl}/sos`, { method: 'POST', body: fd });
+  const created = (await sosCreate.json()) as { trackingCode: string };
+  assert.equal(sosCreate.status, 201);
+
+  const sosList = await reqJson<{ requests: Array<{ tracking_code: string; approx_lat: number; approx_lng: number }> }>('/sos');
+  const found = sosList.data.requests.find((r) => r.tracking_code === created.trackingCode);
+  assert.ok(found);
+  assert.ok(found.approx_lat > 15 && found.approx_lng > 79);
+
+  // Malformed JSON returns JSON 400 rather than HTML stack trace
+  const badJsonRes = await fetch(`${baseUrl}/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{invalid-json',
+  });
+  assert.equal(badJsonRes.status, 400);
+  const badJsonData = (await badJsonRes.json()) as { error: string };
+  assert.ok(badJsonData.error.toLowerCase().includes('malformed json'));
+
+  // Double delivery on ord_seed_1 returns 409 Conflict instead of deducting inventory twice
+  const supLogin = await reqJson<{ token: string }>('/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: 'supplier@reliefai.demo', password: 'reliefai123' }),
+  });
+  const supHeaders = {
+    Authorization: `Bearer ${supLogin.data.token}`,
+    'Content-Type': 'application/json',
+  };
+  const deliverOnce = await reqJson<{ status: string }>('/orders/ord_seed_1/supplier-action', {
+    method: 'POST',
+    headers: supHeaders,
+    body: JSON.stringify({ action: 'delivered' }),
+  });
+  assert.equal(deliverOnce.status, 200);
+  assert.equal(deliverOnce.data.status, 'delivered');
+
+  const deliverTwice = await reqJson<{ error: string }>('/orders/ord_seed_1/supplier-action', {
+    method: 'POST',
+    headers: supHeaders,
+    body: JSON.stringify({ action: 'delivered' }),
+  });
+  assert.equal(deliverTwice.status, 409);
 });

@@ -1,4 +1,18 @@
-const API_BASE = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/$/, '');
+/**
+ * Normalizes VITE_API_BASE_URL so both bare origins (https://host) and /api paths work cleanly.
+ */
+export function normalizeApiBase(raw: string | undefined): string {
+  const trimmed = (raw || '').trim().replace(/\/+$/, '');
+  if (!trimmed) return '/api';
+  if (/^https?:\/\//i.test(trimmed) && !/\/api$/i.test(trimmed)) {
+    return `${trimmed}/api`;
+  }
+  return trimmed;
+}
+
+const API_BASE = normalizeApiBase(
+  typeof import.meta !== 'undefined' && import.meta.env ? import.meta.env.VITE_API_BASE_URL : undefined
+);
 
 export function getToken(): string | null {
   return localStorage.getItem('reliefai_token');

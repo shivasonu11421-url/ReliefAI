@@ -1,15 +1,8 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Building2, Check, MapPin, PackagePlus, Search, Truck, X } from 'lucide-react';
+import { useLocationSearch } from '../hooks/useLocationSearch';
 import { apiFetch } from '../services/api';
 import { AuthUser, InventoryItem, ReliefOrder, Supplier, Warehouse } from '../types';
-
-interface LocationHit {
-  name: string;
-  state: string;
-  lat: number;
-  lng: number;
-  kind: string;
-}
 
 interface SupplierPortalProps {
   user: AuthUser | null;
@@ -41,9 +34,14 @@ export const SupplierPortal: React.FC<SupplierPortalProps> = ({
     lng: 80.648,
   });
 
-  const [locResults, setLocResults] = useState<LocationHit[]>([]);
-  const [showLocDropdown, setShowLocDropdown] = useState(false);
-  const locTimer = useRef<number | null>(null);
+  const {
+    results: locResults,
+    showDropdown: showLocDropdown,
+    setShowDropdown: setShowLocDropdown,
+    dropdownRef: locDropdownRef,
+    searchNow: searchRegion,
+    scheduleSearch: scheduleRegionSearch,
+  } = useLocationSearch();
 
   const [invForm, setInvForm] = useState({
     warehouseId: warehouses[0]?.id || 'wh_mgl',
@@ -65,20 +63,9 @@ export const SupplierPortal: React.FC<SupplierPortalProps> = ({
     }
   }, [warehouses, invForm.warehouseId]);
 
-  const searchRegion = async (q: string) => {
-    try {
-      const res = await apiFetch<{ results: LocationHit[] }>(`/locations/search?q=${encodeURIComponent(q.trim())}`);
-      setLocResults(res.results);
-      setShowLocDropdown(true);
-    } catch {
-      setLocResults([]);
-    }
-  };
-
   const handleRegionChange = (val: string) => {
     setOrgForm((prev) => ({ ...prev, region: val }));
-    if (locTimer.current) window.clearTimeout(locTimer.current);
-    locTimer.current = window.setTimeout(() => searchRegion(val), 240);
+    scheduleRegionSearch(val, 'all', 240);
   };
 
   const handleRegisterOrg = async (e: React.FormEvent) => {
@@ -177,6 +164,7 @@ export const SupplierPortal: React.FC<SupplierPortalProps> = ({
 
         {!canEdit && (
           <button
+            type="button"
             onClick={onOpenAuth}
             className="px-4 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold cursor-pointer"
           >
@@ -185,17 +173,19 @@ export const SupplierPortal: React.FC<SupplierPortalProps> = ({
         )}
       </div>
 
-      {feedback && <div className="p-3 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-xs text-emerald-300">{feedback}</div>}
-      {error && <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-xs text-rose-300">{error}</div>}
+      {feedback && <div role="status" aria-live="polite" className="p-3 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-xs text-emerald-300">{feedback}</div>}
+      {error && <div role="alert" aria-live="assertive" className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-xs text-rose-300">{error}</div>}
 
       {/* Assigned & Proposed Relief Orders */}
       <div className="rounded-2xl border border-slate-800 bg-[#0b152b] p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-bold text-white flex items-center gap-2">
-            <Truck className="w-4 h-4 text-cyan-400" />
+            <Truck className="w-4 h-4 text-cyan-400" aria-hidden="true" />
             Relief Orders & Fulfillment Queue ({filteredOrders.length})
           </h3>
           <select
+            id="supplier-order-filter"
+            aria-label="Filter relief orders by status"
             value={orderFilter}
             onChange={(e) => setOrderFilter(e.target.value)}
             className="rounded-lg bg-slate-900 border border-slate-700 px-3 py-1.5 text-xs text-white"
@@ -247,21 +237,24 @@ export const SupplierPortal: React.FC<SupplierPortalProps> = ({
                         {o.status === 'dispatched' || o.status === 'proposed' ? (
                           <>
                             <button
+                              type="button"
                               onClick={() => handleOrderAction(o.id, 'accept')}
                               className="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white inline-flex items-center gap-1 cursor-pointer"
                             >
-                              <Check className="w-3 h-3" /> Accept
+                              <Check className="w-3 h-3" aria-hidden="true" /> Accept
                             </button>
                             <button
+                              type="button"
                               onClick={() => handleOrderAction(o.id, 'reject')}
                               className="px-2 py-1 rounded bg-rose-600/80 hover:bg-rose-500 text-white inline-flex items-center gap-1 cursor-pointer"
                             >
-                              <X className="w-3 h-3" /> Reject
+                              <X className="w-3 h-3" aria-hidden="true" /> Reject
                             </button>
                           </>
                         ) : null}
                         {(o.status === 'dispatched' || o.status === 'supplier_accepted') && (
                           <button
+                            type="button"
                             onClick={() => handleOrderAction(o.id, 'in_transit')}
                             className="px-2 py-1 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-semibold cursor-pointer"
                           >
@@ -270,6 +263,7 @@ export const SupplierPortal: React.FC<SupplierPortalProps> = ({
                         )}
                         {['dispatched', 'supplier_accepted', 'in_transit'].includes(o.status) && (
                           <button
+                            type="button"
                             onClick={() => handleOrderAction(o.id, 'delivered')}
                             className="px-2 py-1 rounded bg-cyan-600 hover:bg-cyan-500 text-white font-semibold cursor-pointer"
                           >
@@ -297,8 +291,9 @@ export const SupplierPortal: React.FC<SupplierPortalProps> = ({
           </h3>
           <div className="grid grid-cols-2 gap-3 text-xs">
             <div>
-              <label className="block text-slate-400 mb-1">Warehouse</label>
+              <label htmlFor="sup-inv-warehouse" className="block text-slate-400 mb-1">Warehouse</label>
               <select
+                id="sup-inv-warehouse"
                 value={invForm.warehouseId}
                 onChange={(e) => setInvForm({ ...invForm, warehouseId: e.target.value })}
                 className="w-full rounded-lg bg-slate-900 border border-slate-700 px-2.5 py-2 text-white"
@@ -309,8 +304,9 @@ export const SupplierPortal: React.FC<SupplierPortalProps> = ({
               </select>
             </div>
             <div>
-              <label className="block text-slate-400 mb-1">Category</label>
+              <label htmlFor="sup-inv-category" className="block text-slate-400 mb-1">Category</label>
               <select
+                id="sup-inv-category"
                 value={invForm.category}
                 onChange={(e) => setInvForm({ ...invForm, category: e.target.value as typeof invForm.category })}
                 className="w-full rounded-lg bg-slate-900 border border-slate-700 px-2.5 py-2 text-white"
@@ -325,8 +321,9 @@ export const SupplierPortal: React.FC<SupplierPortalProps> = ({
               </select>
             </div>
             <div className="col-span-2">
-              <label className="block text-slate-400 mb-1">Item Name</label>
+              <label htmlFor="sup-inv-name" className="block text-slate-400 mb-1">Item Name</label>
               <input
+                id="sup-inv-name"
                 type="text"
                 required
                 value={invForm.itemName}
@@ -336,8 +333,9 @@ export const SupplierPortal: React.FC<SupplierPortalProps> = ({
               />
             </div>
             <div>
-              <label className="block text-slate-400 mb-1">Quantity</label>
+              <label htmlFor="sup-inv-qty" className="block text-slate-400 mb-1">Quantity</label>
               <input
+                id="sup-inv-qty"
                 type="number"
                 min={1}
                 value={invForm.quantityAvailable}
@@ -346,8 +344,9 @@ export const SupplierPortal: React.FC<SupplierPortalProps> = ({
               />
             </div>
             <div>
-              <label className="block text-slate-400 mb-1">Unit</label>
+              <label htmlFor="sup-inv-unit" className="block text-slate-400 mb-1">Unit</label>
               <input
+                id="sup-inv-unit"
                 type="text"
                 value={invForm.unit}
                 onChange={(e) => setInvForm({ ...invForm, unit: e.target.value })}
@@ -371,8 +370,9 @@ export const SupplierPortal: React.FC<SupplierPortalProps> = ({
           </h3>
           <div className="grid grid-cols-2 gap-3 text-xs">
             <div className="col-span-2">
-              <label className="block text-slate-400 mb-1">Organization Name</label>
+              <label htmlFor="sup-org-name" className="block text-slate-400 mb-1">Organization Name</label>
               <input
+                id="sup-org-name"
                 type="text"
                 required
                 value={orgForm.organizationName}
@@ -382,8 +382,9 @@ export const SupplierPortal: React.FC<SupplierPortalProps> = ({
               />
             </div>
             <div>
-              <label className="block text-slate-400 mb-1">Organization Type</label>
+              <label htmlFor="sup-org-type" className="block text-slate-400 mb-1">Organization Type</label>
               <select
+                id="sup-org-type"
                 value={orgForm.orgType}
                 onChange={(e) => setOrgForm({ ...orgForm, orgType: e.target.value as typeof orgForm.orgType })}
                 className="w-full rounded-lg bg-slate-900 border border-slate-700 px-2.5 py-2 text-white"
@@ -395,8 +396,9 @@ export const SupplierPortal: React.FC<SupplierPortalProps> = ({
               </select>
             </div>
             <div>
-              <label className="block text-slate-400 mb-1">Depot Classification</label>
+              <label htmlFor="sup-depot-type" className="block text-slate-400 mb-1">Depot Classification</label>
               <select
+                id="sup-depot-type"
                 value={orgForm.supplierType}
                 onChange={(e) => setOrgForm({ ...orgForm, supplierType: e.target.value as typeof orgForm.supplierType })}
                 className="w-full rounded-lg bg-slate-900 border border-slate-700 px-2.5 py-2 text-white"
@@ -408,8 +410,9 @@ export const SupplierPortal: React.FC<SupplierPortalProps> = ({
               </select>
             </div>
             <div>
-              <label className="block text-slate-400 mb-1">Warehouse Name</label>
+              <label htmlFor="sup-wh-name" className="block text-slate-400 mb-1">Warehouse Name</label>
               <input
+                id="sup-wh-name"
                 type="text"
                 required
                 value={orgForm.warehouseName}
@@ -418,9 +421,10 @@ export const SupplierPortal: React.FC<SupplierPortalProps> = ({
                 className="w-full rounded-lg bg-slate-900 border border-slate-700 px-3 py-2 text-white"
               />
             </div>
-            <div className="relative">
-              <label className="block text-slate-400 mb-1">Location (State / District / Mandal / Village)</label>
+            <div ref={locDropdownRef} className="relative">
+              <label htmlFor="sup-wh-region" className="block text-slate-400 mb-1">Location (State / District / Mandal / Village)</label>
               <input
+                id="sup-wh-region"
                 type="text"
                 required
                 value={orgForm.region}
@@ -474,9 +478,11 @@ export const SupplierPortal: React.FC<SupplierPortalProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-sm font-bold text-white">Live Warehouse Stock Levels ({filteredStock.length})</h3>
             <div className="relative">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2" />
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2" aria-hidden="true" />
               <input
+                id="supplier-stock-search"
                 type="text"
+                aria-label="Filter warehouse stock or depot"
                 value={stockSearch}
                 onChange={(e) => setStockSearch(e.target.value)}
                 placeholder="Filter stock or depot..."
@@ -506,12 +512,16 @@ export const SupplierPortal: React.FC<SupplierPortalProps> = ({
                     {canEdit && (
                       <div className="flex gap-1">
                         <button
+                          type="button"
+                          aria-label={`Increase ${item.item_name} stock by 100`}
                           onClick={() => handleUpdateStock(item.id, item.quantity_available, 100)}
                           className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-cyan-300 font-bold cursor-pointer"
                         >
                           +100
                         </button>
                         <button
+                          type="button"
+                          aria-label={`Decrease ${item.item_name} stock by 50`}
                           onClick={() => handleUpdateStock(item.id, item.quantity_available, -50)}
                           className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold cursor-pointer"
                         >

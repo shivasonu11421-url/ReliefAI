@@ -245,10 +245,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthent
                 className="space-y-3.5 pt-3 border-t border-slate-800/80"
               >
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">Email Address</label>
+                  <label htmlFor="auth-login-email" className="block text-xs font-medium text-slate-300 mb-1">Email Address</label>
                   <div className="relative">
-                    <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                    <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" aria-hidden="true" />
                     <input
+                      id="auth-login-email"
                       type="email"
                       autoComplete="email"
                       value={email}
@@ -261,10 +262,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthent
                 </div>
 
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">Password</label>
+                  <label htmlFor="auth-login-password" className="block text-xs font-medium text-slate-300 mb-1">Password</label>
                   <div className="relative">
-                    <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                    <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" aria-hidden="true" />
                     <input
+                      id="auth-login-password"
                       type={showPassword ? 'text' : 'password'}
                       autoComplete="current-password"
                       value={password}
@@ -309,10 +311,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthent
             <form onSubmit={handleRegister} className="space-y-3 text-xs">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-slate-300 mb-1">Full Name</label>
+                  <label htmlFor="auth-reg-name" className="block text-slate-300 mb-1">Full Name</label>
                   <div className="relative">
-                    <User className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
+                    <User className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" aria-hidden="true" />
                     <input
+                      id="auth-reg-name"
                       type="text"
                       required
                       value={regName}
@@ -323,8 +326,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthent
                   </div>
                 </div>
                 <div>
-                  <label className="block text-slate-300 mb-1">Account Role</label>
+                  <label htmlFor="auth-reg-role" className="block text-slate-300 mb-1">Account Role</label>
                   <select
+                    id="auth-reg-role"
                     value={regRole}
                     onChange={(e) => setRegRole(e.target.value as 'citizen' | 'supplier' | 'ngo')}
                     className="w-full rounded-xl bg-slate-900/90 border border-slate-700 px-3 py-2 text-white focus:border-cyan-400 outline-none"
@@ -337,10 +341,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthent
               </div>
 
               <div>
-                <label className="block text-slate-300 mb-1">Email Address</label>
+                <label htmlFor="auth-reg-email" className="block text-slate-300 mb-1">Email Address</label>
                 <div className="relative">
-                  <Mail className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
+                  <Mail className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" aria-hidden="true" />
                   <input
+                    id="auth-reg-email"
                     type="email"
                     required
                     value={regEmail}
@@ -353,10 +358,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthent
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-slate-300 mb-1">Password (min 6 chars)</label>
+                  <label htmlFor="auth-reg-password" className="block text-slate-300 mb-1">Password (min 6 chars)</label>
                   <div className="relative">
-                    <Lock className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
+                    <Lock className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" aria-hidden="true" />
                     <input
+                      id="auth-reg-password"
                       type={showPassword ? 'text' : 'password'}
                       required
                       minLength={6}
@@ -368,6 +374,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthent
                     <button
                       type="button"
                       onClick={() => setShowPassword((v) => !v)}
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
                       className="absolute right-2.5 top-2 text-slate-400 hover:text-cyan-300 cursor-pointer"
                     >
                       {showPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
@@ -375,8 +382,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthent
                   </div>
                 </div>
                 <div>
-                  <label className="block text-slate-300 mb-1">Language Preference</label>
+                  <label htmlFor="auth-reg-lang" className="block text-slate-300 mb-1">Language Preference</label>
                   <select
+                    id="auth-reg-lang"
                     value={regLang}
                     onChange={(e) => setRegLang(e.target.value as 'en' | 'te' | 'hi')}
                     className="w-full rounded-xl bg-slate-900/90 border border-slate-700 px-3 py-2 text-white focus:border-cyan-400 outline-none"
@@ -391,10 +399,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthent
               {(regRole === 'supplier' || regRole === 'ngo') && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                   <div>
-                    <label className="block text-slate-300 mb-1">Organization Name</label>
+                    <label htmlFor="auth-reg-org" className="block text-slate-300 mb-1">Organization Name</label>
                     <div className="relative">
-                      <Building2 className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
+                      <Building2 className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" aria-hidden="true" />
                       <input
+                        id="auth-reg-org"
                         type="text"
                         required
                         value={regOrgName}
@@ -405,8 +414,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onAuthent
                     </div>
                   </div>
                   <div>
-                    <label className="block text-slate-300 mb-1">Region</label>
+                    <label htmlFor="auth-reg-region" className="block text-slate-300 mb-1">Region</label>
                     <input
+                      id="auth-reg-region"
                       type="text"
                       value={regRegion}
                       onChange={(e) => setRegRegion(e.target.value)}

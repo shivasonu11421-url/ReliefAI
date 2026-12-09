@@ -93,16 +93,18 @@ export const XaiCard: React.FC<XaiCardProps> = ({ activity, canApprove, onDecisi
           {canApprove && activity.requiresHumanApproval && activity.approvalStatus === 'pending' && onDecision && (
             <div className="flex items-center gap-1.5">
               <button
+                type="button"
                 onClick={() => onDecision(activity.id, 'approved')}
                 className="px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white font-medium inline-flex items-center gap-1 cursor-pointer"
               >
-                <CheckCircle2 className="w-3.5 h-3.5" /> Approve
+                <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" /> Approve
               </button>
               <button
+                type="button"
                 onClick={() => onDecision(activity.id, 'rejected')}
                 className="px-2.5 py-1 rounded-md bg-rose-600/80 hover:bg-rose-500 text-white font-medium inline-flex items-center gap-1 cursor-pointer"
               >
-                <XCircle className="w-3.5 h-3.5" /> Reject
+                <XCircle className="w-3.5 h-3.5" aria-hidden="true" /> Reject
               </button>
             </div>
           )}

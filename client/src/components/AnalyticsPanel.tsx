@@ -52,10 +52,11 @@ export const AnalyticsPanel: React.FC<{ data: AnalyticsData | null }> = ({ data 
           {data.disclaimer}
         </span>
         <button
+          type="button"
           onClick={downloadJsonReport}
           className="px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white font-bold inline-flex items-center gap-1.5 cursor-pointer"
         >
-          <Download className="w-3.5 h-3.5" /> Export Report (JSON)
+          <Download className="w-3.5 h-3.5" aria-hidden="true" /> Export Report (JSON)
         </button>
       </div>
 

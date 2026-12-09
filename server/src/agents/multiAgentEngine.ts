@@ -6,6 +6,8 @@ import {
   fetchWeatherAdapter,
   haversineKm,
 } from '../services/externalAdapters.js';
+import { persistDeliveryRoute } from '../utils/inventoryOps.js';
+import { safeJsonParse } from '../utils/validation.js';
 
 export type AllocationStrategy = 'priority_first' | 'nearest_first' | 'balanced';
 
@@ -153,7 +155,7 @@ export function classifySosText(description: string, peopleCount: number, vulner
 
   if (/water|drink|thirst|dehydrat|నీరు|पानी/.test(lower)) supplies.add('water');
   if (/food|meal|hungry|ration|ఆహారం|खाना|राशन/.test(lower)) supplies.add('food');
-  if (/med|insulin|doctor|fever|ors|sick|clinic|మందు|दवा/.test(lower)) supplies.add('medicine');
+  if (/\bmed|insulin|doctor|fever|\bors\b|sick|clinic|మందు|दवा/.test(lower)) supplies.add('medicine');
   if (/injur|wound|first.?aid|bleed|bandage/.test(lower)) supplies.add('first_aid');
   if (/blanket|cold|shelter|tarp|rain|wet/.test(lower)) supplies.add('blankets');
   if (/boat|rescue|trapped|roof|drown|strand|పడవ|नाव/.test(lower)) supplies.add('rescue_gear');
@@ -361,32 +363,17 @@ export function runRouteOptimizationAgent(
     blockedEdgeNames: defaultBlocked,
   });
 
-  const routeId = newId('rte');
-  const nowIso = new Date().toISOString();
-  db.prepare(
-    `INSERT INTO DeliveryRoutes (
-      id, origin_warehouse_id, destination_region, origin_lat, origin_lng, dest_lat, dest_lng,
-      waypoints_json, distance_km, estimated_minutes, risk_level, verification_status,
-      blocked_segments_json, is_alternative, is_simulated, calculated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  ).run(
-    routeId,
-    wh?.id ?? null,
-    destRegion,
-    wh?.lat ?? 16.5193,
-    wh?.lng ?? 80.6305,
+  const routeId = persistDeliveryRoute(db, {
+    originWarehouseId: wh?.id ?? null,
+    destinationRegion: destRegion,
+    originLat: wh?.lat ?? 16.5193,
+    originLng: wh?.lng ?? 80.6305,
     destLat,
     destLng,
-    JSON.stringify(route.waypoints),
-    route.distanceKm,
-    route.estimatedMinutes,
-    route.riskLevel,
-    route.verificationStatus,
-    JSON.stringify(route.blockedSegments),
-    route.isAlternative ? 1 : 0,
-    route.isSimulated ? 1 : 0,
-    nowIso
-  );
+    route,
+    nowIso: new Date().toISOString(),
+  });
+  const nowIso = new Date().toISOString();
 
   wsHub.broadcast('route_updated', { id: routeId, destRegion, ...route });
 
@@ -453,6 +440,85 @@ export function runFleetCoordinationAgent(db: DatabaseSync, eventId?: string) {
   return { activity, vehicles, available, disrupted };
 }
 
+interface DistributableWarehouse {
+  id: string;
+  supplier_id: string;
+  supplier_name: string;
+  name: string;
+  lat: number;
+  lng: number;
+}
+
+interface DistributableStockItem {
+  id: string;
+  warehouse_id: string;
+  item_name: string;
+  category: string;
+  unit: string;
+  quantity_available: number;
+  quantity_reserved: number;
+}
+
+function selectWarehouseAllocation(
+  warehouses: DistributableWarehouse[],
+  inventoryByWarehouse: Map<string, DistributableStockItem[]>,
+  requestedCats: string[],
+  reqLat: number,
+  reqLng: number,
+  peopleCount: number,
+  strategy: AllocationStrategy
+) {
+  const scoredWarehouses = warehouses
+    .map((wh) => {
+      const inv = (inventoryByWarehouse.get(wh.id) || []).filter(
+        (i) => i.quantity_available - i.quantity_reserved > 0
+      );
+      const matchCount = requestedCats.filter((c) => inv.some((i) => i.category === c)).length;
+      const distKm = haversineKm(wh.lat, wh.lng, reqLat, reqLng);
+      const score = strategy === 'nearest_first' ? -distKm + matchCount * 5 : matchCount * 25 - distKm;
+      return { wh, inv, matchCount, distKm, score };
+    })
+    .sort((a, b) => b.score - a.score);
+
+  const best = scoredWarehouses[0];
+  if (!best || best.inv.length === 0) return null;
+
+  const chosenItems: Array<{ inventoryId: string; category: string; itemName: string; quantity: number; unit: string }> = [];
+  for (const cat of requestedCats) {
+    const stock = best.inv.find((i) => i.category === cat && i.quantity_available - i.quantity_reserved > 0);
+    if (!stock) continue;
+    const freeQty = stock.quantity_available - stock.quantity_reserved;
+    const needed = Math.min(freeQty, Math.max(10, Math.ceil(peopleCount * (cat === 'water' || cat === 'food' ? 1.5 : 0.5))));
+    if (needed > 0) {
+      chosenItems.push({
+        inventoryId: stock.id,
+        category: stock.category,
+        itemName: stock.item_name,
+        quantity: needed,
+        unit: stock.unit,
+      });
+    }
+  }
+
+  // Fallback to any essential stock if exact category missing at top warehouse
+  if (chosenItems.length === 0) {
+    const fallback = best.inv[0];
+    const freeQty = fallback.quantity_available - fallback.quantity_reserved;
+    const qty = Math.min(freeQty, Math.max(10, peopleCount));
+    if (qty > 0) {
+      chosenItems.push({
+        inventoryId: fallback.id,
+        category: fallback.category,
+        itemName: fallback.item_name,
+        quantity: qty,
+        unit: fallback.unit,
+      });
+    }
+  }
+
+  return chosenItems.length > 0 ? { warehouse: best.wh, chosenItems } : null;
+}
+
 // AGENT 6: Relief Distribution Agent (Reservation-locked matching)
 export function runReliefDistributionAgent(
   db: DatabaseSync,
@@ -517,6 +583,25 @@ export function runReliefDistributionAgent(
     return { activity, createdOrders };
   }
 
+  const warehouses = db
+    .prepare(
+      "SELECT w.*, s.id as supplier_id, s.name as supplier_name FROM Warehouses w JOIN Suppliers s ON w.supplier_id = s.id WHERE w.operational_status IN ('operational','limited')"
+    )
+    .all() as unknown as DistributableWarehouse[];
+
+  const stockRows = db
+    .prepare('SELECT id, warehouse_id, item_name, category, unit, quantity_available, quantity_reserved FROM Inventory WHERE (quantity_available - quantity_reserved) > 0')
+    .all() as unknown as DistributableStockItem[];
+
+  const inventoryByWarehouse = new Map<string, DistributableStockItem[]>();
+  const stockById = new Map<string, DistributableStockItem>();
+  for (const row of stockRows) {
+    stockById.set(row.id, { ...row });
+    const list = inventoryByWarehouse.get(row.warehouse_id) || [];
+    list.push(stockById.get(row.id)!);
+    inventoryByWarehouse.set(row.warehouse_id, list);
+  }
+
   const vehicles = db
     .prepare("SELECT * FROM Vehicles WHERE status = 'available' ORDER BY capacity_kg DESC")
     .all() as Array<{ id: string; call_sign: string; vehicle_type: string; current_lat: number; current_lng: number }>;
@@ -524,85 +609,31 @@ export function runReliefDistributionAgent(
   let vehicleIdx = 0;
 
   for (const req of pendingRequests) {
-    const requestedCats = JSON.parse(req.requested_supplies_json || '["water","food"]') as string[];
-    const warehouses = db
-      .prepare("SELECT w.*, s.id as supplier_id, s.name as supplier_name FROM Warehouses w JOIN Suppliers s ON w.supplier_id = s.id WHERE w.operational_status IN ('operational','limited')")
-      .all() as Array<{
-      id: string;
-      supplier_id: string;
-      supplier_name: string;
-      name: string;
-      lat: number;
-      lng: number;
-    }>;
-
     if (warehouses.length === 0) break;
+    const requestedCats = safeJsonParse<string[]>(req.requested_supplies_json, ['water', 'food']);
+    const match = selectWarehouseAllocation(
+      warehouses,
+      inventoryByWarehouse,
+      requestedCats,
+      req.approx_lat,
+      req.approx_lng,
+      req.people_count,
+      strategy
+    );
+    if (!match) continue;
 
-    // Rank warehouses by distance + stock match
-    const scoredWarehouses = warehouses
-      .map((wh) => {
-        const inv = db
-          .prepare('SELECT * FROM Inventory WHERE warehouse_id = ? AND (quantity_available - quantity_reserved) > 0')
-          .all(wh.id) as Array<{
-          id: string;
-          item_name: string;
-          category: string;
-          unit: string;
-          quantity_available: number;
-          quantity_reserved: number;
-        }>;
-        const matchCount = requestedCats.filter((c) => inv.some((i) => i.category === c)).length;
-        const distKm = haversineKm(wh.lat, wh.lng, req.approx_lat, req.approx_lng);
-        const score = strategy === 'nearest_first' ? -distKm + matchCount * 5 : matchCount * 25 - distKm;
-        return { wh, inv, matchCount, distKm, score };
-      })
-      .sort((a, b) => b.score - a.score);
-
-    const best = scoredWarehouses[0];
-    if (!best || best.inv.length === 0) continue;
-
-    const chosenItems: Array<{ inventoryId: string; category: string; itemName: string; quantity: number; unit: string }> = [];
-    for (const cat of requestedCats) {
-      const stock = best.inv.find((i) => i.category === cat && i.quantity_available - i.quantity_reserved > 0);
-      if (stock) {
-        const freeQty = stock.quantity_available - stock.quantity_reserved;
-        const needed = Math.min(freeQty, Math.max(10, Math.ceil(req.people_count * (cat === 'water' || cat === 'food' ? 1.5 : 0.5))));
-        if (needed > 0) {
-          chosenItems.push({
-            inventoryId: stock.id,
-            category: stock.category,
-            itemName: stock.item_name,
-            quantity: needed,
-            unit: stock.unit,
-          });
-        }
-      }
+    // Track reservations in-memory across iterations (and dry runs) to avoid double-allocation
+    for (const item of match.chosenItems) {
+      const memStock = stockById.get(item.inventoryId);
+      if (memStock) memStock.quantity_reserved += item.quantity;
     }
-
-    // Fallback to any essential stock if exact category missing at top warehouse
-    if (chosenItems.length === 0) {
-      const fallback = best.inv[0];
-      const freeQty = fallback.quantity_available - fallback.quantity_reserved;
-      const qty = Math.min(freeQty, Math.max(10, req.people_count));
-      if (qty > 0) {
-        chosenItems.push({
-          inventoryId: fallback.id,
-          category: fallback.category,
-          itemName: fallback.item_name,
-          quantity: qty,
-          unit: fallback.unit,
-        });
-      }
-    }
-
-    if (chosenItems.length === 0) continue;
 
     const assignedVehicle = vehicles[vehicleIdx % Math.max(1, vehicles.length)];
     if (assignedVehicle) vehicleIdx++;
 
     const routeRes = computeSimulatedSafeRoute({
-      originLat: best.wh.lat,
-      originLng: best.wh.lng,
+      originLat: match.warehouse.lat,
+      originLng: match.warehouse.lng,
       destLat: req.approx_lat,
       destLng: req.approx_lng,
       blockedEdgeNames: options.blockedSegments ?? ['Lanka Low-Level River Road', 'Puligadda-Avanigadda Bridge'],
@@ -610,79 +641,80 @@ export function runReliefDistributionAgent(
 
     if (!options.dryRun) {
       const nowIso = new Date().toISOString();
-      const routeId = newId('rte');
-      db.prepare(
-        `INSERT INTO DeliveryRoutes (
-          id, origin_warehouse_id, destination_region, origin_lat, origin_lng, dest_lat, dest_lng,
-          waypoints_json, distance_km, estimated_minutes, risk_level, verification_status,
-          blocked_segments_json, is_alternative, is_simulated, calculated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      ).run(
-        routeId,
-        best.wh.id,
-        req.region,
-        best.wh.lat,
-        best.wh.lng,
-        req.approx_lat,
-        req.approx_lng,
-        JSON.stringify(routeRes.waypoints),
-        routeRes.distanceKm,
-        routeRes.estimatedMinutes,
-        routeRes.riskLevel,
-        routeRes.verificationStatus,
-        JSON.stringify(routeRes.blockedSegments),
-        routeRes.isAlternative ? 1 : 0,
-        1,
-        nowIso
-      );
+      db.exec('BEGIN');
+      let orderId: string;
+      const reservedItems: typeof match.chosenItems = [];
+      try {
+        const routeId = persistDeliveryRoute(db, {
+          originWarehouseId: match.warehouse.id,
+          destinationRegion: req.region,
+          originLat: match.warehouse.lat,
+          originLng: match.warehouse.lng,
+          destLat: req.approx_lat,
+          destLng: req.approx_lng,
+          route: routeRes,
+          nowIso,
+        });
 
-      // Reserve inventory atomically so no double-allocation occurs
-      for (const item of chosenItems) {
-        db.prepare(
+        // Reserve inventory atomically so no double-allocation occurs
+        const reserveStmt = db.prepare(
           `UPDATE Inventory SET quantity_reserved = quantity_reserved + ?, updated_at = ? WHERE id = ? AND (quantity_available - quantity_reserved) >= ?`
-        ).run(item.quantity, nowIso, item.inventoryId, item.quantity);
+        );
+        for (const item of match.chosenItems) {
+          const info = reserveStmt.run(item.quantity, nowIso, item.inventoryId, item.quantity);
+          if (info.changes > 0) {
+            reservedItems.push(item);
+          }
+        }
+        if (reservedItems.length === 0) {
+          throw new Error('Insufficient unreserved inventory during atomic allocation');
+        }
+
+        orderId = newId('ord');
+        db.prepare(
+          `INSERT INTO ReliefOrders (
+            id, event_id, request_id, warehouse_id, supplier_id, vehicle_id, route_id,
+            items_json, estimated_people_served, status, requires_human_approval, eta_minutes, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'proposed', 1, ?, ?, ?)`
+        ).run(
+          orderId,
+          req.event_id ?? options.eventId ?? 'evt_delta_flood',
+          req.id,
+          match.warehouse.id,
+          match.warehouse.supplier_id,
+          assignedVehicle?.id ?? null,
+          routeId,
+          JSON.stringify(reservedItems),
+          req.people_count,
+          routeRes.estimatedMinutes,
+          nowIso,
+          nowIso
+        );
+
+        db.prepare(`UPDATE EmergencyRequests SET status = 'allocated', updated_at = ? WHERE id = ?`).run(nowIso, req.id);
+        db.exec('COMMIT');
+      } catch (err) {
+        db.exec('ROLLBACK');
+        throw err;
       }
-
-      const orderId = newId('ord');
-      db.prepare(
-        `INSERT INTO ReliefOrders (
-          id, event_id, request_id, warehouse_id, supplier_id, vehicle_id, route_id,
-          items_json, estimated_people_served, status, requires_human_approval, eta_minutes, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'proposed', 1, ?, ?, ?)`
-      ).run(
-        orderId,
-        req.event_id ?? options.eventId ?? 'evt_delta_flood',
-        req.id,
-        best.wh.id,
-        best.wh.supplier_id,
-        assignedVehicle?.id ?? null,
-        routeId,
-        JSON.stringify(chosenItems),
-        req.people_count,
-        routeRes.estimatedMinutes,
-        nowIso,
-        nowIso
-      );
-
-      db.prepare(`UPDATE EmergencyRequests SET status = 'allocated', updated_at = ? WHERE id = ?`).run(nowIso, req.id);
       wsHub.broadcast('order_updated', { orderId, status: 'proposed', trackingCode: req.tracking_code });
 
       createdOrders.push({
         orderId,
         trackingCode: req.tracking_code,
-        warehouseName: best.wh.name,
+        warehouseName: match.warehouse.name,
         vehicleCallSign: assignedVehicle?.call_sign ?? 'Unassigned',
         etaMinutes: routeRes.estimatedMinutes,
-        items: chosenItems,
+        items: reservedItems,
       });
     } else {
       createdOrders.push({
         orderId: `sim_${req.tracking_code}`,
         trackingCode: req.tracking_code,
-        warehouseName: best.wh.name,
+        warehouseName: match.warehouse.name,
         vehicleCallSign: assignedVehicle?.call_sign ?? 'Unassigned',
         etaMinutes: routeRes.estimatedMinutes,
-        items: chosenItems,
+        items: match.chosenItems,
       });
     }
   }

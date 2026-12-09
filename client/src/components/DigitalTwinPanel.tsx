@@ -121,6 +121,7 @@ export const DigitalTwinPanel: React.FC<DigitalTwinPanelProps> = ({ user, onRefr
         <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-200">
           <span>Sign in as <strong>Commander (Admin)</strong> or <strong>Responder</strong> to execute live simulations and the 10-step flood scenario.</span>
           <button
+            type="button"
             onClick={onOpenAuth}
             className="px-3 py-1.5 rounded-lg bg-amber-500 text-slate-950 font-bold cursor-pointer"
           >
@@ -144,6 +145,7 @@ export const DigitalTwinPanel: React.FC<DigitalTwinPanelProps> = ({ user, onRefr
 
           <div className="flex items-center gap-2">
             <button
+              type="button"
               onClick={() => runDemoStep(Math.max(1, currentStep - 1))}
               disabled={loadingStep || currentStep <= 1}
               title="Previous Demo Step"
@@ -153,6 +155,7 @@ export const DigitalTwinPanel: React.FC<DigitalTwinPanelProps> = ({ user, onRefr
               <ArrowLeft className="w-3.5 h-3.5" />
             </button>
             <button
+              type="button"
               onClick={() => runDemoStep(currentStep < 10 ? currentStep + 1 : 1)}
               disabled={loadingStep}
               className="px-4 py-2 rounded-lg bg-gradient-to-r from-blue-600 to-cyan-600 hover:from-blue-500 hover:to-cyan-500 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
@@ -161,6 +164,7 @@ export const DigitalTwinPanel: React.FC<DigitalTwinPanelProps> = ({ user, onRefr
               {loadingStep ? 'Running...' : currentStep < 10 ? `Run Step ${currentStep + 1}` : 'Restart Step 1'}
             </button>
             <button
+              type="button"
               onClick={() => runDemoStep(currentStep < 10 ? currentStep + 1 : 1)}
               disabled={loadingStep}
               title="Next Demo Step"
@@ -170,6 +174,7 @@ export const DigitalTwinPanel: React.FC<DigitalTwinPanelProps> = ({ user, onRefr
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
             <button
+              type="button"
               onClick={resetDemo}
               disabled={loadingStep}
               className="px-3 py-2 rounded-lg border border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-200 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
@@ -186,6 +191,7 @@ export const DigitalTwinPanel: React.FC<DigitalTwinPanelProps> = ({ user, onRefr
             return (
               <button
                 key={s.step}
+                type="button"
                 onClick={() => runDemoStep(s.step)}
                 disabled={loadingStep}
                 className={`text-left p-2.5 rounded-xl border text-xs transition cursor-pointer ${
@@ -229,6 +235,7 @@ export const DigitalTwinPanel: React.FC<DigitalTwinPanelProps> = ({ user, onRefr
           {SIM_SCENARIOS.map((sc) => (
             <button
               key={sc.id}
+              type="button"
               onClick={() => setSelectedScenario(sc.id)}
               className={`text-left p-3.5 rounded-xl border transition cursor-pointer ${
                 selectedScenario === sc.id
@@ -248,6 +255,7 @@ export const DigitalTwinPanel: React.FC<DigitalTwinPanelProps> = ({ user, onRefr
             {(['priority_first', 'nearest_first', 'balanced'] as const).map((st) => (
               <button
                 key={st}
+                type="button"
                 onClick={() => setStrategy(st)}
                 className={`px-3 py-1.5 rounded-lg border font-semibold cursor-pointer ${
                   strategy === st
@@ -261,6 +269,7 @@ export const DigitalTwinPanel: React.FC<DigitalTwinPanelProps> = ({ user, onRefr
           </div>
 
           <button
+            type="button"
             onClick={runDigitalTwin}
             disabled={simRunning}
             className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-purple-600 to-blue-600 hover:from-purple-500 hover:to-blue-500 text-white font-bold text-xs cursor-pointer"

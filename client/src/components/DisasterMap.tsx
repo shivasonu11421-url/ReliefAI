@@ -12,7 +12,8 @@ import {
   MapPin,
   Search,
 } from 'lucide-react';
-import { apiFetch } from '../services/api';
+import { useLocationSearch, LocationSearchItem } from '../hooks/useLocationSearch';
+import { escapeHtml } from '../utils/html';
 import {
   DeliveryRoute,
   DisasterZone,
@@ -70,15 +71,7 @@ const MAP_THEMES: Record<
   },
 };
 
-interface LocationSearchResult {
-  name: string;
-  state: string;
-  lat: number;
-  lng: number;
-  kind: string;
-  zoom?: number;
-  source: string;
-}
+type LocationSearchResult = LocationSearchItem;
 
 interface DisasterMapProps {
   zones: DisasterZone[];
@@ -104,15 +97,20 @@ export const DisasterMap: React.FC<DisasterMapProps> = ({
   const tileLayerRef = useRef<L.TileLayer | null>(null);
   const layerGroupRef = useRef<L.LayerGroup | null>(null);
   const pinLayerRef = useRef<L.LayerGroup | null>(null);
-  const debounceRef = useRef<number | null>(null);
 
   const [mapTheme, setMapTheme] = useState<MapThemeKey>('dark_radar');
   const [is3DTilt, setIs3DTilt] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [adminLevel, setAdminLevel] = useState<AdminLevel>('all');
-  const [searchResults, setSearchResults] = useState<LocationSearchResult[]>([]);
-  const [searching, setSearching] = useState(false);
-  const [showDropdown, setShowDropdown] = useState(false);
+  const {
+    results: searchResults,
+    searching,
+    showDropdown,
+    setShowDropdown,
+    dropdownRef: searchDropdownRef,
+    searchNow: executeSearch,
+    scheduleSearch,
+  } = useLocationSearch();
 
   const [myLocation, setMyLocation] = useState<{ lat: number; lng: number; accuracy?: number } | null>(null);
   const [searchedPin, setSearchedPin] = useState<LocationSearchResult | null>(null);
@@ -191,10 +189,10 @@ export const DisasterMap: React.FC<DisasterMapProps> = ({
       })
         .bindPopup(
           `<div class="relief-popup">
-            <strong>${z.name}</strong><br/>
-            <span style="color:#fb7185;font-weight:700">${z.zone_type.toUpperCase()} (${z.risk_level})</span><br/>
+            <strong>${escapeHtml(z.name)}</strong><br/>
+            <span style="color:#fb7185;font-weight:700">${escapeHtml(z.zone_type.toUpperCase())} (${escapeHtml(z.risk_level)})</span><br/>
             Confidence: <b>${Math.round(z.confidence * 100)}%</b><br/>
-            Observed: ${new Date(z.observed_at).toLocaleTimeString()}<br/>
+            Observed: ${escapeHtml(new Date(z.observed_at).toLocaleTimeString())}<br/>
             <em>${z.is_simulated ? '[SIMULATED ZONE DATA]' : '[LIVE SENSOR DATA]'}</em>
           </div>`
         )
@@ -221,9 +219,9 @@ export const DisasterMap: React.FC<DisasterMapProps> = ({
         })
           .bindPopup(
             `<div class="relief-popup">
-              <strong>Route to ${r.destination_region}</strong><br/>
-              Status: <b>${r.verification_status.toUpperCase()}</b><br/>
-              Distance: ${r.distance_km} km (~${r.estimated_minutes} min)<br/>
+              <strong>Route to ${escapeHtml(r.destination_region)}</strong><br/>
+              Status: <b>${escapeHtml(r.verification_status.toUpperCase())}</b><br/>
+              Distance: ${escapeHtml(r.distance_km)} km (~${escapeHtml(r.estimated_minutes)} min)<br/>
               ${r.is_alternative ? '<span style="color:#34d399">Alternative Safe Detour</span><br/>' : ''}
               <em>${r.is_simulated ? '[SIMULATED ROUTE]' : '[OSRM LIVE ROUTE]'}</em>
             </div>`
@@ -245,9 +243,9 @@ export const DisasterMap: React.FC<DisasterMapProps> = ({
       })
         .bindPopup(
           `<div class="relief-popup">
-            <strong>Shelter: ${s.name}</strong><br/>
-            Occupancy: ${s.current_occupancy} / ${s.capacity} (${s.status})<br/>
-            Verified: ${new Date(s.verified_at).toLocaleTimeString()}
+            <strong>Shelter: ${escapeHtml(s.name)}</strong><br/>
+            Occupancy: ${escapeHtml(s.current_occupancy)} / ${escapeHtml(s.capacity)} (${escapeHtml(s.status)})<br/>
+            Verified: ${escapeHtml(new Date(s.verified_at).toLocaleTimeString())}
           </div>`
         )
         .addTo(group);
@@ -264,9 +262,9 @@ export const DisasterMap: React.FC<DisasterMapProps> = ({
       })
         .bindPopup(
           `<div class="relief-popup">
-            <strong>Warehouse: ${w.name}</strong><br/>
-            Region: ${w.region}<br/>
-            Status: ${w.operational_status.toUpperCase()}
+            <strong>Warehouse: ${escapeHtml(w.name)}</strong><br/>
+            Region: ${escapeHtml(w.region)}<br/>
+            Status: ${escapeHtml(w.operational_status.toUpperCase())}
           </div>`
         )
         .addTo(group);
@@ -290,10 +288,10 @@ export const DisasterMap: React.FC<DisasterMapProps> = ({
       })
         .bindPopup(
           `<div class="relief-popup">
-            <strong>SOS ${req.tracking_code} (${req.region})</strong><br/>
-            Severity: <b>${sev.toUpperCase()}</b> ${req.verified_severity ? '(Verified)' : '(AI-Est.)'}<br/>
-            People: ${req.people_count} (Vulnerable: ${req.vulnerable_count})<br/>
-            Status: ${req.status}<br/>
+            <strong>SOS ${escapeHtml(req.tracking_code)} (${escapeHtml(req.region)})</strong><br/>
+            Severity: <b>${escapeHtml(sev.toUpperCase())}</b> ${req.verified_severity ? '(Verified)' : '(AI-Est.)'}<br/>
+            People: ${escapeHtml(req.people_count)} (Vulnerable: ${escapeHtml(req.vulnerable_count)})<br/>
+            Status: ${escapeHtml(req.status)}<br/>
             <em>Approximate location shown for privacy</em>
           </div>`
         )
@@ -312,9 +310,9 @@ export const DisasterMap: React.FC<DisasterMapProps> = ({
       })
         .bindPopup(
           `<div class="relief-popup">
-            <strong>Vehicle: ${v.call_sign}</strong><br/>
-            Type: ${v.vehicle_type} (${v.capacity_kg} kg)<br/>
-            Status: <b>${v.status.toUpperCase()}</b>
+            <strong>Vehicle: ${escapeHtml(v.call_sign)}</strong><br/>
+            Type: ${escapeHtml(v.vehicle_type)} (${escapeHtml(v.capacity_kg)} kg)<br/>
+            Status: <b>${escapeHtml(v.status.toUpperCase())}</b>
           </div>`
         )
         .addTo(group);
@@ -366,10 +364,10 @@ export const DisasterMap: React.FC<DisasterMapProps> = ({
       })
         .bindPopup(
           `<div class="relief-popup">
-            <strong>${searchedPin.name}</strong><br/>
-            ${searchedPin.state} • <span style="color:#f472b6;text-transform:uppercase">${searchedPin.kind.replace(/_/g, ' ')}</span><br/>
+            <strong>${escapeHtml(searchedPin.name)}</strong><br/>
+            ${escapeHtml(searchedPin.state)} • <span style="color:#f472b6;text-transform:uppercase">${escapeHtml(searchedPin.kind.replace(/_/g, ' '))}</span><br/>
             Lat: ${searchedPin.lat.toFixed(4)}, Lng: ${searchedPin.lng.toFixed(4)}<br/>
-            <em>Source: ${searchedPin.source}</em>
+            <em>Source: ${escapeHtml(searchedPin.source || 'india_directory')}</em>
           </div>`
         )
         .addTo(pinGroup)
@@ -410,27 +408,9 @@ export const DisasterMap: React.FC<DisasterMapProps> = ({
     );
   };
 
-  const executeSearch = async (queryText: string, levelVal: AdminLevel) => {
-    setSearching(true);
-    setShowDropdown(true);
-    try {
-      const res = await apiFetch<{ results: LocationSearchResult[] }>(
-        `/locations/search?q=${encodeURIComponent(queryText.trim())}&level=${levelVal}`
-      );
-      setSearchResults(res.results);
-    } catch {
-      setSearchResults([]);
-    } finally {
-      setSearching(false);
-    }
-  };
-
   const handleQueryChange = (val: string) => {
     setSearchQuery(val);
-    if (debounceRef.current) window.clearTimeout(debounceRef.current);
-    debounceRef.current = window.setTimeout(() => {
-      executeSearch(val, adminLevel);
-    }, 240);
+    scheduleSearch(val, adminLevel, 240);
   };
 
   const handleLevelChange = (lvl: AdminLevel) => {
@@ -458,16 +438,45 @@ export const DisasterMap: React.FC<DisasterMapProps> = ({
             }}
             className="relative flex-1 min-w-[230px] flex gap-1.5"
           >
-            <div className="relative flex-1">
-              <Search className="w-3.5 h-3.5 text-cyan-400 absolute left-3 top-2.5" />
+            <div ref={searchDropdownRef} className="relative flex-1">
+              <Search className="w-3.5 h-3.5 text-cyan-400 absolute left-3 top-2.5" aria-hidden="true" />
               <input
                 type="text"
+                aria-label="Search any State, District, Mandal, or Village in India"
                 value={searchQuery}
                 onFocus={() => executeSearch(searchQuery, adminLevel)}
                 onChange={(e) => handleQueryChange(e.target.value)}
                 placeholder="Search any State, District, Mandal, or Village in India..."
                 className="w-full pl-8 pr-3 py-1.5 rounded-lg bg-slate-900/90 border border-slate-700 text-xs text-white focus:border-cyan-400 outline-none"
               />
+              {showDropdown && (
+                <div className="absolute left-0 right-0 top-10 rounded-xl border border-cyan-500/30 bg-[#081226]/95 backdrop-blur-xl shadow-2xl max-h-64 overflow-y-auto z-[800]">
+                  {searchResults.length === 0 ? (
+                    <div className="p-3 text-xs text-slate-400">
+                      {searching ? 'Searching across India...' : 'No matching places found. Try another State, District, Mandal, or Village.'}
+                    </div>
+                  ) : (
+                    searchResults.map((item, idx) => (
+                      <button
+                        key={`${item.name}-${idx}`}
+                        type="button"
+                        onClick={() => handleSelectResult(item)}
+                        className="w-full text-left px-3 py-2 hover:bg-cyan-500/20 border-b border-slate-800/70 last:border-0 text-xs flex items-center justify-between gap-2 cursor-pointer"
+                      >
+                        <span className="flex items-center gap-2 text-slate-100 font-medium">
+                          <MapPin className="w-3.5 h-3.5 text-pink-400 shrink-0" />
+                          <span>
+                            {item.name} <span className="text-slate-400 font-normal">({item.state})</span>
+                          </span>
+                        </span>
+                        <span className="text-[10px] uppercase px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 shrink-0">
+                          {item.kind.replace(/_/g, ' ')}
+                        </span>
+                      </button>
+                    ))
+                  )}
+                </div>
+              )}
             </div>
             <button
               type="submit"
@@ -476,35 +485,6 @@ export const DisasterMap: React.FC<DisasterMapProps> = ({
             >
               {searching ? '...' : 'Search'}
             </button>
-
-            {showDropdown && (
-              <div className="absolute left-0 right-0 top-10 rounded-xl border border-cyan-500/30 bg-[#081226]/95 backdrop-blur-xl shadow-2xl max-h-64 overflow-y-auto z-[800]">
-                {searchResults.length === 0 ? (
-                  <div className="p-3 text-xs text-slate-400">
-                    {searching ? 'Searching across India...' : 'No matching places found. Try another State, District, Mandal, or Village.'}
-                  </div>
-                ) : (
-                  searchResults.map((item, idx) => (
-                    <button
-                      key={`${item.name}-${idx}`}
-                      type="button"
-                      onClick={() => handleSelectResult(item)}
-                      className="w-full text-left px-3 py-2 hover:bg-cyan-500/20 border-b border-slate-800/70 last:border-0 text-xs flex items-center justify-between gap-2 cursor-pointer"
-                    >
-                      <span className="flex items-center gap-2 text-slate-100 font-medium">
-                        <MapPin className="w-3.5 h-3.5 text-pink-400 shrink-0" />
-                        <span>
-                          {item.name} <span className="text-slate-400 font-normal">({item.state})</span>
-                        </span>
-                      </span>
-                      <span className="text-[10px] uppercase px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 shrink-0">
-                        {item.kind.replace(/_/g, ' ')}
-                      </span>
-                    </button>
-                  ))
-                )}
-              </div>
-            )}
           </form>
 
           <div className="flex flex-wrap items-center gap-1.5 text-xs">
@@ -605,6 +585,8 @@ export const DisasterMap: React.FC<DisasterMapProps> = ({
 
       {/* Redesigned Tactical Map Viewport */}
       <div
+        role="region"
+        aria-label="Interactive Predictive Disaster and Logistics Map"
         className="relative z-10 mt-1 rounded-2xl overflow-hidden border border-cyan-500/30 bg-[#050d1e] shadow-2xl shadow-cyan-950/50"
         style={{ perspective: '1400px' }}
       >

@@ -1,4 +1,4 @@
-import express from 'express';
+import express, { Request, Response, NextFunction } from 'express';
 import cors from 'cors';
 import http from 'node:http';
 import path from 'node:path';
@@ -16,9 +16,24 @@ export function createApp(customDbPath?: string) {
 
   const app = express();
   app.use(cors());
+  app.use((_req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    next();
+  });
   app.use(express.json({ limit: '5mb' }));
   app.use('/uploads', express.static(path.resolve(process.cwd(), 'uploads')));
   app.use('/api', createApiRouter(db));
+
+  // Catch malformed JSON request bodies before Express's default HTML error handler
+  app.use((err: Error & { status?: number; type?: string }, _req: Request, res: Response, _next: NextFunction) => {
+    if (err.type === 'entity.parse.failed' || err instanceof SyntaxError) {
+      res.status(400).json({ error: 'Malformed JSON in request body.' });
+      return;
+    }
+    res.status(err.status || 500).json({ error: err.message || 'Internal server error.' });
+  });
 
   return { app, db };
 }

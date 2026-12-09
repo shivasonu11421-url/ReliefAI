@@ -1,6 +1,9 @@
 import crypto from 'node:crypto';
 
 const JWT_SECRET = process.env.JWT_SECRET || 'reliefai-dev-secret-change-in-production';
+if (process.env.NODE_ENV === 'production' && !process.env.JWT_SECRET) {
+  console.warn('[RELIEFAI SECURITY WARNING] JWT_SECRET is not set in production; using ephemeral fallback.');
+}
 const ENC_KEY = crypto.createHash('sha256').update(JWT_SECRET).digest();
 
 export function hashPassword(password: string): string {

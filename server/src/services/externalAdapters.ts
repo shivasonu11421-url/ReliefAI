@@ -80,6 +80,19 @@ export const DELTA_EDGES: RoadEdge[] = [
   { id: 'e_elr_kankipadu', from: 'wh_elr', to: 'jnc_kankipadu', name: 'Eluru-Vijayawada NH-16', distanceKm: 47.0, baseMinutes: 56, verifiedSafe: true },
 ];
 
+function buildAdjacencyIndex() {
+  const nodeById = new Map<string, RoadNode>(DELTA_NODES.map((n) => [n.id, n]));
+  const adj = new Map<string, RoadEdge[]>();
+  for (const n of DELTA_NODES) adj.set(n.id, []);
+  for (const e of DELTA_EDGES) {
+    adj.get(e.from)?.push(e);
+    adj.get(e.to)?.push(e);
+  }
+  return { nodeById, adj };
+}
+
+const { nodeById: DELTA_NODE_MAP, adj: DELTA_ADJACENCY } = buildAdjacencyIndex();
+
 function nearestNode(lat: number, lng: number): RoadNode {
   let best = DELTA_NODES[0];
   let bestDist = Infinity;
@@ -132,7 +145,7 @@ export function computeSimulatedSafeRoute(params: {
       if (!current || minVal === Infinity || current === endNode.id) break;
       unvisited.delete(current);
 
-      const adjacent = DELTA_EDGES.filter((e) => e.from === current || e.to === current);
+      const adjacent = DELTA_ADJACENCY.get(current) ?? [];
       for (const edge of adjacent) {
         const isBlocked = blockedLower.some((b) => edge.name.toLowerCase().includes(b) || edge.id.toLowerCase().includes(b));
         if (avoidBlocked && isBlocked) continue;
@@ -157,7 +170,7 @@ export function computeSimulatedSafeRoute(params: {
     const usedEdges: RoadEdge[] = [];
     let curr: string | null = endNode.id;
     while (curr) {
-      const node = DELTA_NODES.find((n) => n.id === curr)!;
+      const node = DELTA_NODE_MAP.get(curr)!;
       pathNodes.unshift(node);
       const step = prev.get(curr);
       if (!step) break;

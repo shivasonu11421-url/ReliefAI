@@ -5,6 +5,17 @@ import tailwindcss from '@tailwindcss/vite';
 export default defineConfig({
   envDir: '..',
   plugins: [react(), tailwindcss()],
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          'vendor-maps': ['leaflet'],
+          'vendor-charts': ['recharts'],
+          'vendor-supabase': ['@supabase/supabase-js'],
+        },
+      },
+    },
+  },
   server: {
     port: 5173,
     proxy: {
