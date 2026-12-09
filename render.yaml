@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: reliefai-api
+    runtime: node
+    rootDir: server
+    plan: free
+    buildCommand: npm install --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: 22.13.0
+      - key: ENABLE_LIVE_EXTERNAL_APIS
+        value: "false"
+      - key: JWT_SECRET
+        generateValue: true

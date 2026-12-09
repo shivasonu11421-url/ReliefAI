@@ -271,10 +271,18 @@ export function App() {
     return () => window.removeEventListener('mousemove', onMove);
   }, [bg3D]);
 
-  // WebSocket Live Stream
+  // WebSocket Live Stream (works both locally via Vite proxy and cross-origin when VITE_API_BASE_URL is set)
   useEffect(() => {
-    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const wsUrl = `${protocol}//${window.location.host}/ws`;
+    const apiBase = import.meta.env.VITE_API_BASE_URL;
+    let wsUrl: string;
+    if (apiBase && /^https?:\/\//i.test(apiBase)) {
+      const u = new URL(apiBase);
+      const wsProto = u.protocol === 'https:' ? 'wss:' : 'ws:';
+      wsUrl = `${wsProto}//${u.host}/ws`;
+    } else {
+      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      wsUrl = `${protocol}//${window.location.host}/ws`;
+    }
     let ws: WebSocket | null = null;
     try {
       ws = new WebSocket(wsUrl);
