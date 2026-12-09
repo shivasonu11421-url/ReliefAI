@@ -132,10 +132,133 @@ test('5. End-to-End 10-Step Flood Demo Scenario & Digital Twin Simulation', asyn
   assert.equal(simRes.data.comparison.length, 3);
 });
 
-test('6. Pan-India Location Search returns matching cities and hubs', async () => {
-  const res = await reqJson<{ results: Array<{ name: string; state: string; lat: number; lng: number }> }>(
-    '/locations/search?q=Mumbai'
+test('6. Pan-India Location Search supports State, District, Mandal, and Village queries', async () => {
+  const stRes = await reqJson<{ results: Array<{ name: string; kind: string }> }>(
+    '/locations/search?q=Andhra&level=state'
   );
-  assert.equal(res.status, 200);
-  assert.ok(res.data.results.some((r) => r.name.includes('Mumbai')));
+  assert.equal(stRes.status, 200);
+  assert.ok(stRes.data.results.some((r) => r.name.includes('Andhra Pradesh') && r.kind === 'state'));
+
+  const mRes = await reqJson<{ results: Array<{ name: string; kind: string }> }>(
+    '/locations/search?q=Avanigadda&level=mandal'
+  );
+  assert.equal(mRes.status, 200);
+  assert.ok(mRes.data.results.some((r) => r.name.includes('Avanigadda') && r.kind === 'mandal'));
+
+  const vRes = await reqJson<{ results: Array<{ name: string; kind: string }> }>(
+    '/locations/search?q=Puligadda&level=village'
+  );
+  assert.equal(vRes.status, 200);
+  assert.ok(vRes.data.results.some((r) => r.name.includes('Puligadda') && r.kind === 'village'));
+});
+
+test('7. Citizen SOS Tracking, Nearby Shelters & Supplier/NGO Portal end-to-end workflow', async () => {
+  // Citizen tracking & Mumbai nearby shelters sorting
+  const trackRes = await reqJson<{ request: { tracking_code: string }; order: unknown }>('/sos/track/SOS-LK-901');
+  assert.equal(trackRes.status, 200);
+  assert.equal(trackRes.data.request.tracking_code, 'SOS-LK-901');
+
+  const shlRes = await reqJson<{ shelters: Array<{ name: string; distanceKm: number }> }>(
+    '/shelters/nearby?lat=19.076&lng=72.8777'
+  );
+  assert.equal(shlRes.status, 200);
+  assert.ok(shlRes.data.shelters[0].name.includes('Mumbai'));
+
+  // Supplier login, register org/warehouse, add SKU, update stock, fulfill order
+  const supLogin = await reqJson<{ token: string }>('/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: 'supplier@reliefai.demo', password: 'reliefai123' }),
+  });
+  assert.equal(supLogin.status, 200);
+  const headers = {
+    Authorization: `Bearer ${supLogin.data.token}`,
+    'Content-Type': 'application/json',
+  };
+
+  const regRes = await reqJson<{ warehouseId: string }>('/suppliers/register', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      organizationName: 'Test Coastal Relief NGO',
+      orgType: 'ngo',
+      supplierType: 'ngo_hub',
+      warehouseName: 'Mumbai Coastal Depot',
+      region: 'Mumbai, Maharashtra',
+      lat: 19.076,
+      lng: 72.8777,
+    }),
+  });
+  assert.equal(regRes.status, 201);
+  assert.ok(regRes.data.warehouseId);
+
+  const addSku = await reqJson<{ id: string }>('/inventory', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      warehouseId: regRes.data.warehouseId,
+      itemName: 'Emergency ORS Packets',
+      category: 'medicine',
+      unit: 'boxes',
+      quantityAvailable: 300,
+      reorderThreshold: 50,
+    }),
+  });
+  assert.equal(addSku.status, 201);
+
+  const updSku = await reqJson<{ quantityAvailable: number }>(`/inventory/${addSku.data.id}`, {
+    method: 'PATCH',
+    headers,
+    body: JSON.stringify({ quantityAvailable: 400 }),
+  });
+  assert.equal(updSku.status, 200);
+  assert.equal(updSku.data.quantityAvailable, 400);
+
+  const ordAction = await reqJson<{ status: string }>('/orders/ord_seed_1/supplier-action', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ action: 'in_transit' }),
+  });
+  assert.equal(ordAction.status, 200);
+  assert.equal(ordAction.data.status, 'in_transit');
+});
+
+test('8. Auth Register, /auth/me session hydration, Login, and Logout', async () => {
+  const uniqueEmail = `tester_${Date.now()}@reliefai.demo`;
+  const reg = await reqJson<{ token: string; user: { id: string; role: string; email: string } }>('/auth/register', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      name: 'Test Volunteer',
+      email: `  ${uniqueEmail}  `,
+      password: 'password123',
+      role: 'ngo',
+      organizationName: 'Test Aid NGO',
+      languagePref: 'te',
+    }),
+  });
+  assert.equal(reg.status, 201);
+  assert.ok(reg.data.token);
+  assert.equal(reg.data.user.role, 'ngo');
+
+  const me = await reqJson<{ user: { id: string; email: string; role: string; languagePref: string } }>('/auth/me', {
+    headers: { Authorization: `Bearer ${reg.data.token}` },
+  });
+  assert.equal(me.status, 200);
+  assert.equal(me.data.user.id, reg.data.user.id);
+  assert.equal(me.data.user.languagePref, 'te');
+
+  const badLogin = await reqJson<{ error: string }>('/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: uniqueEmail, password: 'wrongpass' }),
+  });
+  assert.equal(badLogin.status, 401);
+
+  const logout = await reqJson<{ ok: boolean }>('/auth/logout', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${reg.data.token}` },
+  });
+  assert.equal(logout.status, 200);
+  assert.equal(logout.data.ok, true);
 });

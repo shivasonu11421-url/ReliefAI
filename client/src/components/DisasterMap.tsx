@@ -1,6 +1,17 @@
 import React, { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
-import { Box, Crosshair, Globe2, MapPin, Search } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
+  Box,
+  Crosshair,
+  Globe2,
+  Layers,
+  MapPin,
+  Search,
+} from 'lucide-react';
 import { apiFetch } from '../services/api';
 import {
   DeliveryRoute,
@@ -11,12 +22,61 @@ import {
   Warehouse,
 } from '../types';
 
+type MapThemeKey = 'dark_radar' | 'satellite' | 'terrain' | 'street';
+type AdminLevel = 'all' | 'state' | 'district' | 'mandal' | 'village';
+
+const CARTO_API_KEY = (import.meta.env.VITE_CARTO_API_KEY || '').trim();
+
+function withCartoApiKey(tileUrl: string): string {
+  if (!CARTO_API_KEY || !tileUrl.includes('cartocdn.com')) {
+    return tileUrl;
+  }
+  const [base, queryString = ''] = tileUrl.split('?');
+  const params = new URLSearchParams(queryString);
+  if (params.has('key')) {
+    return tileUrl;
+  }
+  const separator = queryString.length > 0 ? '&' : '?';
+  return `${base}${queryString ? `?${queryString}` : ''}${separator}key=${encodeURIComponent(CARTO_API_KEY)}`;
+}
+
+const MAP_THEMES: Record<
+  MapThemeKey,
+  { label: string; url: string; attribution: string; maxZoom: number }
+> = {
+  dark_radar: {
+    label: 'Cyber Radar',
+    url: withCartoApiKey('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png'),
+    attribution: '&copy; OpenStreetMap contributors, &copy; CARTO',
+    maxZoom: 19,
+  },
+  satellite: {
+    label: 'Satellite',
+    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+    attribution: 'Tiles &copy; Esri World Imagery',
+    maxZoom: 18,
+  },
+  terrain: {
+    label: 'Terrain Topo',
+    url: 'https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png',
+    attribution: '&copy; OpenStreetMap contributors, &copy; OpenTopoMap',
+    maxZoom: 17,
+  },
+  street: {
+    label: 'OSM Street',
+    url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+    attribution: '&copy; OpenStreetMap contributors',
+    maxZoom: 19,
+  },
+};
+
 interface LocationSearchResult {
   name: string;
   state: string;
   lat: number;
   lng: number;
   kind: string;
+  zoom?: number;
   source: string;
 }
 
@@ -41,11 +101,15 @@ export const DisasterMap: React.FC<DisasterMapProps> = ({
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
+  const tileLayerRef = useRef<L.TileLayer | null>(null);
   const layerGroupRef = useRef<L.LayerGroup | null>(null);
   const pinLayerRef = useRef<L.LayerGroup | null>(null);
+  const debounceRef = useRef<number | null>(null);
 
+  const [mapTheme, setMapTheme] = useState<MapThemeKey>('dark_radar');
   const [is3DTilt, setIs3DTilt] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
+  const [adminLevel, setAdminLevel] = useState<AdminLevel>('all');
   const [searchResults, setSearchResults] = useState<LocationSearchResult[]>([]);
   const [searching, setSearching] = useState(false);
   const [showDropdown, setShowDropdown] = useState(false);
@@ -58,31 +122,49 @@ export const DisasterMap: React.FC<DisasterMapProps> = ({
     if (!containerRef.current || mapRef.current) return;
 
     const map = L.map(containerRef.current, {
-      center: [21.5, 79.5], // Centered to show overall India cleanly or zoom into regions
+      center: [21.5, 79.5],
       zoom: 5,
       zoomControl: true,
     });
 
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      attribution: '&copy; OpenStreetMap contributors',
-      maxZoom: 18,
+    const theme = MAP_THEMES.dark_radar;
+    const tileLayer = L.tileLayer(theme.url, {
+      attribution: theme.attribution,
+      maxZoom: theme.maxZoom,
     }).addTo(map);
 
     const group = L.layerGroup().addTo(map);
     const pinGroup = L.layerGroup().addTo(map);
     mapRef.current = map;
+    tileLayerRef.current = tileLayer;
     layerGroupRef.current = group;
     pinLayerRef.current = pinGroup;
 
     return () => {
       map.remove();
       mapRef.current = null;
+      tileLayerRef.current = null;
       layerGroupRef.current = null;
       pinLayerRef.current = null;
     };
   }, []);
 
-  // Render domain layers
+  // Switch Map Tile Design cleanly without recreating map
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    if (tileLayerRef.current) {
+      map.removeLayer(tileLayerRef.current);
+    }
+    const theme = MAP_THEMES[mapTheme];
+    tileLayerRef.current = L.tileLayer(theme.url, {
+      attribution: theme.attribution,
+      maxZoom: theme.maxZoom,
+    }).addTo(map);
+    tileLayerRef.current.bringToBack();
+  }, [mapTheme]);
+
+  // Render domain layers with glowing tactical markers
   useEffect(() => {
     const group = layerGroupRef.current;
     if (!group) return;
@@ -92,25 +174,25 @@ export const DisasterMap: React.FC<DisasterMapProps> = ({
     for (const z of zones) {
       const color =
         z.risk_level === 'critical'
-          ? '#ef4444'
+          ? '#f43f5e'
           : z.risk_level === 'high'
-          ? '#f97316'
+          ? '#fb923c'
           : z.risk_level === 'medium'
-          ? '#eab308'
+          ? '#facc15'
           : '#38bdf8';
 
       L.circle([z.center_lat, z.center_lng], {
         radius: z.radius_km * 1000,
         color,
         fillColor: color,
-        fillOpacity: 0.22,
+        fillOpacity: 0.2,
         weight: 2,
         dashArray: z.zone_type === 'inaccessible' ? '6,6' : undefined,
       })
         .bindPopup(
-          `<div style="color:#0f172a;font-size:12px;min-width:190px">
+          `<div class="relief-popup">
             <strong>${z.name}</strong><br/>
-            <span style="color:#dc2626;font-weight:600">${z.zone_type.toUpperCase()} (${z.risk_level})</span><br/>
+            <span style="color:#fb7185;font-weight:700">${z.zone_type.toUpperCase()} (${z.risk_level})</span><br/>
             Confidence: <b>${Math.round(z.confidence * 100)}%</b><br/>
             Observed: ${new Date(z.observed_at).toLocaleTimeString()}<br/>
             <em>${z.is_simulated ? '[SIMULATED ZONE DATA]' : '[LIVE SENSOR DATA]'}</em>
@@ -135,14 +217,14 @@ export const DisasterMap: React.FC<DisasterMapProps> = ({
           color,
           weight: r.is_alternative ? 4 : 3,
           dashArray: r.verification_status === 'verified_safe' ? undefined : '8,6',
-          opacity: 0.9,
+          opacity: 0.92,
         })
           .bindPopup(
-            `<div style="color:#0f172a;font-size:12px">
+            `<div class="relief-popup">
               <strong>Route to ${r.destination_region}</strong><br/>
               Status: <b>${r.verification_status.toUpperCase()}</b><br/>
               Distance: ${r.distance_km} km (~${r.estimated_minutes} min)<br/>
-              ${r.is_alternative ? '<span>Alternative Safe Detour</span><br/>' : ''}
+              ${r.is_alternative ? '<span style="color:#34d399">Alternative Safe Detour</span><br/>' : ''}
               <em>${r.is_simulated ? '[SIMULATED ROUTE]' : '[OSRM LIVE ROUTE]'}</em>
             </div>`
           )
@@ -162,7 +244,7 @@ export const DisasterMap: React.FC<DisasterMapProps> = ({
         weight: 2,
       })
         .bindPopup(
-          `<div style="color:#0f172a;font-size:12px">
+          `<div class="relief-popup">
             <strong>Shelter: ${s.name}</strong><br/>
             Occupancy: ${s.current_occupancy} / ${s.capacity} (${s.status})<br/>
             Verified: ${new Date(s.verified_at).toLocaleTimeString()}
@@ -175,13 +257,13 @@ export const DisasterMap: React.FC<DisasterMapProps> = ({
     for (const w of warehouses) {
       L.circleMarker([w.lat, w.lng], {
         radius: 8,
-        color: '#3b82f6',
-        fillColor: '#60a5fa',
-        fillOpacity: 0.9,
+        color: '#60a5fa',
+        fillColor: '#2563eb',
+        fillOpacity: 0.95,
         weight: 2,
       })
         .bindPopup(
-          `<div style="color:#0f172a;font-size:12px">
+          `<div class="relief-popup">
             <strong>Warehouse: ${w.name}</strong><br/>
             Region: ${w.region}<br/>
             Status: ${w.operational_status.toUpperCase()}
@@ -190,19 +272,24 @@ export const DisasterMap: React.FC<DisasterMapProps> = ({
         .addTo(group);
     }
 
-    // 5. SOS Requests
+    // 5. SOS Requests (Animated Pulse Icon for Critical)
     for (const req of requests.filter((r) => r.status !== 'duplicate' && r.status !== 'fulfilled')) {
       const sev = req.verified_severity || req.ai_severity;
-      const color = sev === 'critical' ? '#f43f5e' : sev === 'high' ? '#fb923c' : '#facc15';
-      L.circleMarker([req.approx_lat, req.approx_lng], {
-        radius: 9,
-        color: '#fff',
-        fillColor: color,
-        fillOpacity: 0.95,
-        weight: 2,
+      const isCrit = sev === 'critical';
+      const iconHtml = isCrit
+        ? `<div class="tactical-pulse-marker tactical-pulse-red"><span></span></div>`
+        : `<div class="tactical-pulse-marker tactical-pulse-amber"><span></span></div>`;
+
+      L.marker([req.approx_lat, req.approx_lng], {
+        icon: L.divIcon({
+          className: 'custom-tactical-icon',
+          html: iconHtml,
+          iconSize: [22, 22],
+          iconAnchor: [11, 11],
+        }),
       })
         .bindPopup(
-          `<div style="color:#0f172a;font-size:12px">
+          `<div class="relief-popup">
             <strong>SOS ${req.tracking_code} (${req.region})</strong><br/>
             Severity: <b>${sev.toUpperCase()}</b> ${req.verified_severity ? '(Verified)' : '(AI-Est.)'}<br/>
             People: ${req.people_count} (Vulnerable: ${req.vulnerable_count})<br/>
@@ -215,7 +302,7 @@ export const DisasterMap: React.FC<DisasterMapProps> = ({
 
     // 6. Vehicles
     for (const v of vehicles) {
-      const color = v.status === 'breakdown' ? '#ef4444' : v.status === 'en_route' ? '#06b6d4' : '#a855f7';
+      const color = v.status === 'breakdown' ? '#ef4444' : v.status === 'en_route' ? '#22d3ee' : '#c084fc';
       L.circleMarker([v.current_lat, v.current_lng], {
         radius: 7,
         color: '#0f172a',
@@ -224,7 +311,7 @@ export const DisasterMap: React.FC<DisasterMapProps> = ({
         weight: 2,
       })
         .bindPopup(
-          `<div style="color:#0f172a;font-size:12px">
+          `<div class="relief-popup">
             <strong>Vehicle: ${v.call_sign}</strong><br/>
             Type: ${v.vehicle_type} (${v.capacity_kg} kg)<br/>
             Status: <b>${v.status.toUpperCase()}</b>
@@ -249,15 +336,16 @@ export const DisasterMap: React.FC<DisasterMapProps> = ({
         weight: 1.5,
       }).addTo(pinGroup);
 
-      L.circleMarker([myLocation.lat, myLocation.lng], {
-        radius: 10,
-        color: '#ffffff',
-        fillColor: '#06b6d4',
-        fillOpacity: 1,
-        weight: 3,
+      L.marker([myLocation.lat, myLocation.lng], {
+        icon: L.divIcon({
+          className: 'custom-tactical-icon',
+          html: `<div class="tactical-pulse-marker tactical-pulse-cyan"><span></span></div>`,
+          iconSize: [24, 24],
+          iconAnchor: [12, 12],
+        }),
       })
         .bindPopup(
-          `<div style="color:#0f172a;font-size:12px">
+          `<div class="relief-popup">
             <strong>My Current Location (Browser GPS)</strong><br/>
             Lat: ${myLocation.lat.toFixed(5)}, Lng: ${myLocation.lng.toFixed(5)}<br/>
             ${myLocation.accuracy ? `Accuracy: ~${Math.round(myLocation.accuracy)}m` : ''}
@@ -268,17 +356,18 @@ export const DisasterMap: React.FC<DisasterMapProps> = ({
     }
 
     if (searchedPin) {
-      L.circleMarker([searchedPin.lat, searchedPin.lng], {
-        radius: 10,
-        color: '#ffffff',
-        fillColor: '#ec4899',
-        fillOpacity: 0.95,
-        weight: 3,
+      L.marker([searchedPin.lat, searchedPin.lng], {
+        icon: L.divIcon({
+          className: 'custom-tactical-icon',
+          html: `<div class="tactical-pulse-marker tactical-pulse-pink"><span></span></div>`,
+          iconSize: [24, 24],
+          iconAnchor: [12, 12],
+        }),
       })
         .bindPopup(
-          `<div style="color:#0f172a;font-size:12px">
+          `<div class="relief-popup">
             <strong>${searchedPin.name}</strong><br/>
-            ${searchedPin.state} • (${searchedPin.kind.replace(/_/g, ' ')})<br/>
+            ${searchedPin.state} • <span style="color:#f472b6;text-transform:uppercase">${searchedPin.kind.replace(/_/g, ' ')}</span><br/>
             Lat: ${searchedPin.lat.toFixed(4)}, Lng: ${searchedPin.lng.toFixed(4)}<br/>
             <em>Source: ${searchedPin.source}</em>
           </div>`
@@ -289,7 +378,11 @@ export const DisasterMap: React.FC<DisasterMapProps> = ({
   }, [myLocation, searchedPin]);
 
   const flyToLocation = (lat: number, lng: number, zoom = 11) => {
-    mapRef.current?.flyTo([lat, lng], zoom, { duration: 1.1 });
+    mapRef.current?.flyTo([lat, lng], zoom, { duration: 1.0 });
+  };
+
+  const panByDirection = (dx: number, dy: number) => {
+    mapRef.current?.panBy([dx, dy], { animate: true });
   };
 
   const handleLocateMe = () => {
@@ -317,14 +410,12 @@ export const DisasterMap: React.FC<DisasterMapProps> = ({
     );
   };
 
-  const handleSearch = async (e?: React.FormEvent, customQ?: string) => {
-    e?.preventDefault();
-    const q = (customQ ?? searchQuery).trim();
+  const executeSearch = async (queryText: string, levelVal: AdminLevel) => {
     setSearching(true);
     setShowDropdown(true);
     try {
       const res = await apiFetch<{ results: LocationSearchResult[] }>(
-        `/locations/search?q=${encodeURIComponent(q)}`
+        `/locations/search?q=${encodeURIComponent(queryText.trim())}&level=${levelVal}`
       );
       setSearchResults(res.results);
     } catch {
@@ -334,107 +425,172 @@ export const DisasterMap: React.FC<DisasterMapProps> = ({
     }
   };
 
+  const handleQueryChange = (val: string) => {
+    setSearchQuery(val);
+    if (debounceRef.current) window.clearTimeout(debounceRef.current);
+    debounceRef.current = window.setTimeout(() => {
+      executeSearch(val, adminLevel);
+    }, 240);
+  };
+
+  const handleLevelChange = (lvl: AdminLevel) => {
+    setAdminLevel(lvl);
+    executeSearch(searchQuery, lvl);
+  };
+
   const handleSelectResult = (item: LocationSearchResult) => {
     setSearchedPin(item);
     setSearchQuery(item.name);
     setShowDropdown(false);
-    setLocationMsg(`Focused on ${item.name} (${item.state}).`);
-    flyToLocation(item.lat, item.lng, item.kind === 'national_hub' ? 7 : 11);
+    setLocationMsg(`Focused on ${item.name} [${item.kind.toUpperCase()}] (${item.state}).`);
+    flyToLocation(item.lat, item.lng, item.zoom || 11);
   };
 
   return (
-    <div className="space-y-2.5">
-      {/* Location Search, My Location & Overall India Controls */}
-      <div className="flex flex-wrap items-center justify-between gap-2 glass-panel rounded-xl p-2.5 relative z-[450]">
-        <form onSubmit={(e) => handleSearch(e)} className="relative flex-1 min-w-[220px] flex gap-1.5">
-          <div className="relative flex-1">
-            <Search className="w-3.5 h-3.5 text-cyan-400 absolute left-3 top-2.5" />
-            <input
-              type="text"
-              value={searchQuery}
-              onFocus={() => handleSearch(undefined, searchQuery)}
-              onChange={(e) => {
-                setSearchQuery(e.target.value);
-                handleSearch(undefined, e.target.value);
-              }}
-              placeholder="Search any city, village, shelter, or zone in India..."
-              className="w-full pl-8 pr-3 py-1.5 rounded-lg bg-slate-900/90 border border-slate-700 text-xs text-white focus:border-cyan-400 outline-none"
-            />
-          </div>
-          <button
-            type="submit"
-            disabled={searching}
-            className="px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-semibold cursor-pointer"
+    <div className="space-y-2.5 relative">
+      {/* Location Search (State / District / Mandal / Village), My Location & Map Controls */}
+      <div className="space-y-2 glass-panel rounded-xl p-2.5 relative z-[700]">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              executeSearch(searchQuery, adminLevel);
+            }}
+            className="relative flex-1 min-w-[230px] flex gap-1.5"
           >
-            {searching ? '...' : 'Search'}
-          </button>
-
-          {showDropdown && searchResults.length > 0 && (
-            <div className="absolute left-0 right-0 top-10 rounded-xl border border-slate-700 bg-[#0b152b]/95 backdrop-blur-md shadow-2xl max-h-60 overflow-y-auto z-[500]">
-              {searchResults.map((item, idx) => (
-                <button
-                  key={`${item.name}-${idx}`}
-                  type="button"
-                  onClick={() => handleSelectResult(item)}
-                  className="w-full text-left px-3 py-2 hover:bg-cyan-500/15 border-b border-slate-800/70 last:border-0 text-xs flex items-center justify-between gap-2 cursor-pointer"
-                >
-                  <span className="flex items-center gap-2 text-slate-100 font-medium">
-                    <MapPin className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
-                    <span>
-                      {item.name} <span className="text-slate-400 font-normal">({item.state})</span>
-                    </span>
-                  </span>
-                  <span className="text-[10px] uppercase px-1.5 py-0.5 rounded bg-slate-800 text-cyan-300">
-                    {item.kind.replace(/_/g, ' ')}
-                  </span>
-                </button>
-              ))}
+            <div className="relative flex-1">
+              <Search className="w-3.5 h-3.5 text-cyan-400 absolute left-3 top-2.5" />
+              <input
+                type="text"
+                value={searchQuery}
+                onFocus={() => executeSearch(searchQuery, adminLevel)}
+                onChange={(e) => handleQueryChange(e.target.value)}
+                placeholder="Search any State, District, Mandal, or Village in India..."
+                className="w-full pl-8 pr-3 py-1.5 rounded-lg bg-slate-900/90 border border-slate-700 text-xs text-white focus:border-cyan-400 outline-none"
+              />
             </div>
-          )}
-        </form>
+            <button
+              type="submit"
+              disabled={searching}
+              className="px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-semibold cursor-pointer"
+            >
+              {searching ? '...' : 'Search'}
+            </button>
 
-        <div className="flex flex-wrap items-center gap-1.5 text-xs">
-          <button
-            type="button"
-            onClick={handleLocateMe}
-            className="px-2.5 py-1.5 rounded-lg bg-cyan-500/15 border border-cyan-500/40 hover:bg-cyan-500/25 text-cyan-200 font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-          >
-            <Crosshair className="w-3.5 h-3.5" /> My Location
-          </button>
+            {showDropdown && (
+              <div className="absolute left-0 right-0 top-10 rounded-xl border border-cyan-500/30 bg-[#081226]/95 backdrop-blur-xl shadow-2xl max-h-64 overflow-y-auto z-[800]">
+                {searchResults.length === 0 ? (
+                  <div className="p-3 text-xs text-slate-400">
+                    {searching ? 'Searching across India...' : 'No matching places found. Try another State, District, Mandal, or Village.'}
+                  </div>
+                ) : (
+                  searchResults.map((item, idx) => (
+                    <button
+                      key={`${item.name}-${idx}`}
+                      type="button"
+                      onClick={() => handleSelectResult(item)}
+                      className="w-full text-left px-3 py-2 hover:bg-cyan-500/20 border-b border-slate-800/70 last:border-0 text-xs flex items-center justify-between gap-2 cursor-pointer"
+                    >
+                      <span className="flex items-center gap-2 text-slate-100 font-medium">
+                        <MapPin className="w-3.5 h-3.5 text-pink-400 shrink-0" />
+                        <span>
+                          {item.name} <span className="text-slate-400 font-normal">({item.state})</span>
+                        </span>
+                      </span>
+                      <span className="text-[10px] uppercase px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 shrink-0">
+                        {item.kind.replace(/_/g, ' ')}
+                      </span>
+                    </button>
+                  ))
+                )}
+              </div>
+            )}
+          </form>
 
-          <button
-            type="button"
-            onClick={() => {
-              setLocationMsg('Showing Overall India National Disaster & Supply Chain View.');
-              flyToLocation(21.5, 79.5, 5);
-            }}
-            className="px-2.5 py-1.5 rounded-lg bg-blue-500/15 border border-blue-500/40 hover:bg-blue-500/25 text-blue-200 font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-          >
-            <Globe2 className="w-3.5 h-3.5" /> Overall India
-          </button>
+          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+            <button
+              type="button"
+              onClick={handleLocateMe}
+              className="px-2.5 py-1.5 rounded-lg bg-cyan-500/15 border border-cyan-500/40 hover:bg-cyan-500/25 text-cyan-200 font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Crosshair className="w-3.5 h-3.5" /> My Location
+            </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              setLocationMsg('Zoomed to Krishna-Guntur Delta Active Flood Zone.');
-              flyToLocation(16.45, 80.66, 10);
-            }}
-            className="px-2.5 py-1.5 rounded-lg bg-rose-500/15 border border-rose-500/40 hover:bg-rose-500/25 text-rose-200 font-semibold cursor-pointer"
-          >
-            Delta Flood
-          </button>
+            <button
+              type="button"
+              onClick={() => {
+                setLocationMsg('Showing Overall India National Disaster & Supply Chain View.');
+                flyToLocation(21.5, 79.5, 5);
+              }}
+              className="px-2.5 py-1.5 rounded-lg bg-blue-500/15 border border-blue-500/40 hover:bg-blue-500/25 text-blue-200 font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Globe2 className="w-3.5 h-3.5" /> Overall India
+            </button>
 
-          <button
-            type="button"
-            onClick={() => setIs3DTilt((v) => !v)}
-            className={`px-2.5 py-1.5 rounded-lg border font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
-              is3DTilt
-                ? 'bg-purple-500/20 border-purple-400/50 text-purple-200'
-                : 'bg-slate-900 border-slate-700 text-slate-300'
-            }`}
-          >
-            <Box className="w-3.5 h-3.5" /> {is3DTilt ? '3D Tilt ON' : '2D Flat'}
-          </button>
+            <button
+              type="button"
+              onClick={() => {
+                setLocationMsg('Zoomed to Krishna-Guntur Delta Active Flood Zone.');
+                flyToLocation(16.45, 80.66, 10);
+              }}
+              className="px-2.5 py-1.5 rounded-lg bg-rose-500/15 border border-rose-500/40 hover:bg-rose-500/25 text-rose-200 font-semibold cursor-pointer"
+            >
+              Delta Flood
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setIs3DTilt((v) => !v)}
+              className={`px-2.5 py-1.5 rounded-lg border font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
+                is3DTilt
+                  ? 'bg-purple-500/20 border-purple-400/50 text-purple-200'
+                  : 'bg-slate-900 border-slate-700 text-slate-300'
+              }`}
+            >
+              <Box className="w-3.5 h-3.5" /> {is3DTilt ? '3D Tilt ON' : '2D Flat'}
+            </button>
+          </div>
+        </div>
+
+        {/* Administrative Level Filter + Map Style Switcher */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-slate-800/70 text-[11px]">
+          <div className="flex flex-wrap items-center gap-1">
+            <span className="text-slate-400 mr-1">Filter:</span>
+            {(['all', 'state', 'district', 'mandal', 'village'] as AdminLevel[]).map((lvl) => (
+              <button
+                key={lvl}
+                type="button"
+                onClick={() => handleLevelChange(lvl)}
+                className={`px-2 py-0.5 rounded-md border capitalize font-semibold cursor-pointer ${
+                  adminLevel === lvl
+                    ? 'bg-cyan-600/80 border-cyan-400 text-white'
+                    : 'bg-slate-900/70 border-slate-700/80 text-slate-300 hover:border-slate-500'
+                }`}
+              >
+                {lvl}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1">
+            <span className="text-slate-400 mr-1 flex items-center gap-1">
+              <Layers className="w-3 h-3 text-cyan-400" /> Map Style:
+            </span>
+            {(Object.keys(MAP_THEMES) as MapThemeKey[]).map((key) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setMapTheme(key)}
+                className={`px-2 py-0.5 rounded-md border font-semibold cursor-pointer ${
+                  mapTheme === key
+                    ? 'bg-indigo-600/80 border-indigo-400 text-white'
+                    : 'bg-slate-900/70 border-slate-700/80 text-slate-300 hover:border-slate-500'
+                }`}
+              >
+                {MAP_THEMES[key].label}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
@@ -447,17 +603,17 @@ export const DisasterMap: React.FC<DisasterMapProps> = ({
         </div>
       )}
 
-      {/* Map Viewport with Optional 3D Perspective Tilt */}
+      {/* Redesigned Tactical Map Viewport */}
       <div
-        className="relative rounded-xl overflow-hidden border border-cyan-500/25 bg-[#071022] shadow-2xl shadow-cyan-950/40"
-        style={{ perspective: '1200px' }}
+        className="relative z-10 mt-1 rounded-2xl overflow-hidden border border-cyan-500/30 bg-[#050d1e] shadow-2xl shadow-cyan-950/50"
+        style={{ perspective: '1400px' }}
       >
         <div
-          className="transition-transform duration-700 ease-out"
+          className="transition-transform duration-500 ease-out"
           style={
             is3DTilt
               ? {
-                  transform: 'rotateX(16deg) scale(1.03)',
+                  transform: 'rotateX(9deg)',
                   transformOrigin: 'center center',
                 }
               : undefined
@@ -466,12 +622,63 @@ export const DisasterMap: React.FC<DisasterMapProps> = ({
           <div ref={containerRef} className={`w-full ${heightClass}`} />
         </div>
 
-        {/* Subtle 3D Tactical HUD Frame Overlay */}
-        {is3DTilt && (
-          <div className="pointer-events-none absolute inset-0 border-2 border-cyan-400/15 rounded-xl shadow-[inset_0_0_40px_rgba(6,182,212,0.12)]" />
-        )}
+        {/* Tactical Corner Reticle & Radar Grid Border */}
+        <div className="pointer-events-none absolute inset-0 rounded-2xl border border-cyan-400/20 shadow-[inset_0_0_50px_rgba(6,182,212,0.12)]" />
 
-        <div className="absolute bottom-3 left-3 z-[400] glass-panel rounded-lg px-3 py-2 text-[11px] flex flex-wrap gap-3 text-slate-200">
+        {/* On-Screen Arrow Pan Controls */}
+        <div className="absolute bottom-3 right-3 z-[450] glass-panel rounded-xl p-1.5 grid grid-cols-3 gap-1 w-24">
+          <div />
+          <button
+            type="button"
+            onClick={() => panByDirection(0, -140)}
+            title="Pan North (Up)"
+            aria-label="Pan Map Up"
+            className="p-1 rounded bg-slate-900/80 hover:bg-cyan-600 text-cyan-300 hover:text-white flex items-center justify-center cursor-pointer"
+          >
+            <ArrowUp className="w-3.5 h-3.5" />
+          </button>
+          <div />
+          <button
+            type="button"
+            onClick={() => panByDirection(-140, 0)}
+            title="Pan West (Left)"
+            aria-label="Pan Map Left"
+            className="p-1 rounded bg-slate-900/80 hover:bg-cyan-600 text-cyan-300 hover:text-white flex items-center justify-center cursor-pointer"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => flyToLocation(21.5, 79.5, 5)}
+            title="Reset to Overall India"
+            aria-label="Center Map on India"
+            className="p-1 rounded bg-slate-900/80 hover:bg-blue-600 text-blue-300 hover:text-white flex items-center justify-center cursor-pointer"
+          >
+            <Globe2 className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => panByDirection(140, 0)}
+            title="Pan East (Right)"
+            aria-label="Pan Map Right"
+            className="p-1 rounded bg-slate-900/80 hover:bg-cyan-600 text-cyan-300 hover:text-white flex items-center justify-center cursor-pointer"
+          >
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+          <div />
+          <button
+            type="button"
+            onClick={() => panByDirection(0, 140)}
+            title="Pan South (Down)"
+            aria-label="Pan Map Down"
+            className="p-1 rounded bg-slate-900/80 hover:bg-cyan-600 text-cyan-300 hover:text-white flex items-center justify-center cursor-pointer"
+          >
+            <ArrowDown className="w-3.5 h-3.5" />
+          </button>
+          <div />
+        </div>
+
+        <div className="absolute bottom-3 left-3 z-[400] glass-panel rounded-lg px-3 py-2 text-[11px] flex flex-wrap gap-3 text-slate-200 max-w-[70%]">
           <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-rose-500 inline-block" /> Critical SOS / Flood</span>
           <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-blue-400 inline-block" /> Warehouse</span>
           <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-emerald-400 inline-block" /> Shelter / Safe Route</span>

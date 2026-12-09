@@ -10,7 +10,9 @@ import {
   Send,
   Shield,
   Square,
+  Upload,
   WifiOff,
+  X,
 } from 'lucide-react';
 import { CITIZEN_I18N, LangCode } from '../i18n/translations';
 import { apiFetch } from '../services/api';
@@ -30,8 +32,17 @@ interface QueuedSos {
   queuedAt: string;
 }
 
+interface LocationOption {
+  name: string;
+  state: string;
+  lat: number;
+  lng: number;
+  kind: string;
+}
+
 const OFFLINE_QUEUE_KEY = 'reliefai_offline_sos_queue';
 const SHELTER_CACHE_KEY = 'reliefai_cached_shelters';
+const MY_CODES_KEY = 'reliefai_citizen_tracking_codes';
 
 export const CitizenPortal: React.FC<{ onSosSubmitted?: () => void }> = ({ onSosSubmitted }) => {
   const [lang, setLang] = useState<LangCode>('en');
@@ -45,8 +56,19 @@ export const CitizenPortal: React.FC<{ onSosSubmitted?: () => void }> = ({ onSos
       return [];
     }
   });
+  const [myCodes, setMyCodes] = useState<string[]>(() => {
+    try {
+      return JSON.parse(localStorage.getItem(MY_CODES_KEY) || '["SOS-LK-901"]');
+    } catch {
+      return ['SOS-LK-901'];
+    }
+  });
 
   const [region, setRegion] = useState('Lanka Island Villages');
+  const [locResults, setLocResults] = useState<LocationOption[]>([]);
+  const [showLocDropdown, setShowLocDropdown] = useState(false);
+  const locDebounceRef = useRef<number | null>(null);
+
   const [description, setDescription] = useState('');
   const [peopleCount, setPeopleCount] = useState(4);
   const [vulnerableCount, setVulnerableCount] = useState(1);
@@ -55,6 +77,7 @@ export const CitizenPortal: React.FC<{ onSosSubmitted?: () => void }> = ({ onSos
   const [coords, setCoords] = useState<{ lat: number; lng: number }>({ lat: 16.462, lng: 80.715 });
   const [photoFile, setPhotoFile] = useState<File | null>(null);
   const [voiceBlob, setVoiceBlob] = useState<Blob | null>(null);
+  const [voiceName, setVoiceName] = useState<string | null>(null);
   const [recording, setRecording] = useState(false);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
 
@@ -72,9 +95,9 @@ export const CitizenPortal: React.FC<{ onSosSubmitted?: () => void }> = ({ onSos
   const [shelters, setShelters] = useState<Shelter[]>([]);
   const [sheltersFromCache, setSheltersFromCache] = useState(false);
 
-  const loadShelters = async () => {
+  const loadShelters = async (lat = coords.lat, lng = coords.lng) => {
     try {
-      const res = await apiFetch<{ shelters: Shelter[] }>(`/shelters/nearby?lat=${coords.lat}&lng=${coords.lng}`);
+      const res = await apiFetch<{ shelters: Shelter[] }>(`/shelters/nearby?lat=${lat}&lng=${lng}`);
       setShelters(res.shelters);
       setSheltersFromCache(false);
       localStorage.setItem(SHELTER_CACHE_KEY, JSON.stringify({ data: res.shelters, cachedAt: new Date().toISOString() }));
@@ -89,7 +112,10 @@ export const CitizenPortal: React.FC<{ onSosSubmitted?: () => void }> = ({ onSos
   };
 
   useEffect(() => {
-    loadShelters();
+    loadShelters(coords.lat, coords.lng);
+  }, [coords.lat, coords.lng]);
+
+  useEffect(() => {
     const onOnline = () => setOfflineMode(false);
     const onOffline = () => setOfflineMode(true);
     window.addEventListener('online', onOnline);
@@ -99,6 +125,33 @@ export const CitizenPortal: React.FC<{ onSosSubmitted?: () => void }> = ({ onSos
       window.removeEventListener('offline', onOffline);
     };
   }, []);
+
+  const rememberTrackingCode = (code: string) => {
+    setMyCodes((prev) => {
+      const next = Array.from(new Set([code, ...prev])).slice(0, 6);
+      localStorage.setItem(MY_CODES_KEY, JSON.stringify(next));
+      return next;
+    });
+  };
+
+  const searchIndiaLocations = async (q: string) => {
+    if (offlineMode) return;
+    try {
+      const res = await apiFetch<{ results: LocationOption[] }>(`/locations/search?q=${encodeURIComponent(q.trim())}`);
+      setLocResults(res.results);
+      setShowLocDropdown(true);
+    } catch {
+      setLocResults([]);
+    }
+  };
+
+  const handleRegionInput = (val: string) => {
+    setRegion(val);
+    if (locDebounceRef.current) window.clearTimeout(locDebounceRef.current);
+    locDebounceRef.current = window.setTimeout(() => {
+      searchIndiaLocations(val);
+    }, 240);
+  };
 
   const toggleSupply = (key: string) => {
     setSupplies((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]));
@@ -116,7 +169,7 @@ export const CitizenPortal: React.FC<{ onSosSubmitted?: () => void }> = ({ onSos
         setError(null);
       },
       () => {
-        setError('Location permission denied. Using approximate selected village area.');
+        setError('Location permission denied. Using approximate selected village/city area.');
       }
     );
   };
@@ -136,13 +189,14 @@ export const CitizenPortal: React.FC<{ onSosSubmitted?: () => void }> = ({ onSos
       };
       mr.onstop = () => {
         setVoiceBlob(new Blob(chunks, { type: 'audio/webm' }));
+        setVoiceName('Recorded Voice SOS');
         stream.getTracks().forEach((tr) => tr.stop());
       };
       mr.start();
       mediaRecorderRef.current = mr;
       setRecording(true);
     } catch {
-      setError('Microphone unavailable in this browser. You can still type your SOS details.');
+      setError('Microphone unavailable in this browser. You can upload an audio clip or type your SOS details.');
     }
   };
 
@@ -198,7 +252,7 @@ export const CitizenPortal: React.FC<{ onSosSubmitted?: () => void }> = ({ onSos
       fd.append('lng', String(coords.lng));
       fd.append('locationPermission', String(shareLocation));
       if (photoFile) fd.append('photo', photoFile);
-      if (voiceBlob) fd.append('voice', voiceBlob, 'sos-voice.webm');
+      if (voiceBlob) fd.append('voice', voiceBlob, voiceName || 'sos-voice.webm');
 
       const res = await apiFetch<{ trackingCode: string; aiSeverity: string }>('/sos', {
         method: 'POST',
@@ -207,12 +261,13 @@ export const CitizenPortal: React.FC<{ onSosSubmitted?: () => void }> = ({ onSos
 
       setSubmitSuccess(res);
       setTrackCode(res.trackingCode);
+      rememberTrackingCode(res.trackingCode);
       setDescription('');
       setPhotoFile(null);
       setVoiceBlob(null);
+      setVoiceName(null);
       onSosSubmitted?.();
     } catch {
-      // Network failure fallback -> queue automatically
       saveToOfflineQueue({
         localId: `offline-${Date.now()}`,
         region,
@@ -252,6 +307,7 @@ export const CitizenPortal: React.FC<{ onSosSubmitted?: () => void }> = ({ onSos
         const res = await apiFetch<{ trackingCode: string; aiSeverity: string }>('/sos', { method: 'POST', body: fd });
         setSubmitSuccess(res);
         setTrackCode(res.trackingCode);
+        rememberTrackingCode(res.trackingCode);
       } catch {
         remaining.push(item);
       }
@@ -262,16 +318,20 @@ export const CitizenPortal: React.FC<{ onSosSubmitted?: () => void }> = ({ onSos
     onSosSubmitted?.();
   };
 
-  const handleTrack = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const lookupTrackingCode = async (codeToLookup: string) => {
     setTrackError(null);
     setTrackResult(null);
     try {
-      const res = await apiFetch<typeof trackResult>(`/sos/track/${encodeURIComponent(trackCode.trim())}`);
+      const res = await apiFetch<typeof trackResult>(`/sos/track/${encodeURIComponent(codeToLookup.trim())}`);
       setTrackResult(res);
     } catch (err) {
       setTrackError((err as Error).message);
     }
+  };
+
+  const handleTrack = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await lookupTrackingCode(trackCode);
   };
 
   return (
@@ -348,33 +408,37 @@ export const CitizenPortal: React.FC<{ onSosSubmitted?: () => void }> = ({ onSos
           </button>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-            <div className="md:col-span-1">
+            <div className="md:col-span-1 relative">
               <label className="block text-xs font-medium text-slate-300 mb-1">{t.regionLabel}</label>
               <input
                 type="text"
-                list="india-locations-list"
                 value={region}
-                onChange={(e) => setRegion(e.target.value)}
-                placeholder="Search or enter city/village in India..."
-                className="w-full rounded-lg bg-slate-900 border border-slate-700 px-3 py-2 text-sm text-white"
+                onFocus={() => searchIndiaLocations(region)}
+                onChange={(e) => handleRegionInput(e.target.value)}
+                placeholder="Search State, District, Mandal, Village..."
+                className="w-full rounded-lg bg-slate-900 border border-slate-700 px-3 py-2 text-sm text-white focus:border-cyan-400 outline-none"
               />
-              <datalist id="india-locations-list">
-                <option value="Lanka Island Villages" />
-                <option value="Avanigadda Delta Sector" />
-                <option value="Kondapalli Riverbank" />
-                <option value="Tenali Canal Lowlands" />
-                <option value="Vijayawada, Andhra Pradesh" />
-                <option value="Hyderabad, Telangana" />
-                <option value="Mumbai, Maharashtra" />
-                <option value="Chennai, Tamil Nadu" />
-                <option value="Bengaluru, Karnataka" />
-                <option value="New Delhi, Delhi NCR" />
-                <option value="Bhubaneswar, Odisha" />
-                <option value="Guwahati, Assam" />
-                <option value="Kolkata, West Bengal" />
-                <option value="Kochi, Kerala" />
-                <option value="Dehradun, Uttarakhand" />
-              </datalist>
+              {showLocDropdown && locResults.length > 0 && (
+                <div className="absolute left-0 right-0 top-16 rounded-xl border border-cyan-500/30 bg-[#081226]/95 backdrop-blur-xl shadow-2xl max-h-52 overflow-y-auto z-50">
+                  {locResults.map((item, idx) => (
+                    <button
+                      key={`${item.name}-${idx}`}
+                      type="button"
+                      onClick={() => {
+                        setRegion(`${item.name}, ${item.state}`);
+                        setCoords({ lat: item.lat, lng: item.lng });
+                        setShowLocDropdown(false);
+                      }}
+                      className="w-full text-left px-3 py-2 hover:bg-cyan-500/20 border-b border-slate-800/70 last:border-0 text-xs flex items-center justify-between gap-2 cursor-pointer"
+                    >
+                      <span className="truncate text-slate-100">
+                        {item.name} <span className="text-slate-400">({item.state})</span>
+                      </span>
+                      <span className="text-[10px] uppercase text-cyan-300 shrink-0">{item.kind}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
             <div>
               <label className="block text-xs font-medium text-slate-300 mb-1">{t.peopleLabel}</label>
@@ -432,7 +496,7 @@ export const CitizenPortal: React.FC<{ onSosSubmitted?: () => void }> = ({ onSos
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3 pt-1">
+          <div className="flex flex-wrap items-center gap-2.5 pt-1">
             <button
               type="button"
               onClick={handleRequestGps}
@@ -456,6 +520,16 @@ export const CitizenPortal: React.FC<{ onSosSubmitted?: () => void }> = ({ onSos
                 onChange={(e) => setPhotoFile(e.target.files?.[0] || null)}
               />
             </label>
+            {photoFile && (
+              <button
+                type="button"
+                onClick={() => setPhotoFile(null)}
+                title="Remove photo"
+                className="p-1.5 rounded bg-slate-800 text-slate-300 hover:text-rose-400 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
 
             <button
               type="button"
@@ -469,8 +543,25 @@ export const CitizenPortal: React.FC<{ onSosSubmitted?: () => void }> = ({ onSos
               }`}
             >
               {recording ? <Square className="w-3.5 h-3.5" /> : <Mic className="w-4 h-4 text-cyan-400" />}
-              {recording ? t.stopVoice : voiceBlob ? 'Voice Attached' : t.recordVoice}
+              {recording ? t.stopVoice : voiceName || t.recordVoice}
             </button>
+
+            <label className="px-3 py-2 rounded-lg text-xs font-semibold border border-slate-700 bg-slate-900 text-slate-200 hover:border-cyan-500 flex items-center gap-1.5 cursor-pointer">
+              <Upload className="w-3.5 h-3.5 text-cyan-400" />
+              Audio File
+              <input
+                type="file"
+                accept="audio/*"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) {
+                    setVoiceBlob(f);
+                    setVoiceName(f.name);
+                  }
+                }}
+              />
+            </label>
           </div>
 
           {error && <div className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300">{error}</div>}
@@ -517,6 +608,24 @@ export const CitizenPortal: React.FC<{ onSosSubmitted?: () => void }> = ({ onSos
                 <Search className="w-3.5 h-3.5" /> {t.trackBtn}
               </button>
             </form>
+
+            {myCodes.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {myCodes.map((code) => (
+                  <button
+                    key={code}
+                    type="button"
+                    onClick={() => {
+                      setTrackCode(code);
+                      lookupTrackingCode(code);
+                    }}
+                    className="px-2 py-0.5 rounded bg-slate-900 border border-slate-700 hover:border-cyan-400 text-[11px] font-mono text-cyan-300 cursor-pointer"
+                  >
+                    {code}
+                  </button>
+                ))}
+              </div>
+            )}
 
             {trackError && <div className="text-xs text-rose-400">{trackError}</div>}
             {trackResult && (

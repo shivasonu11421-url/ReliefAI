@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
+  ArrowLeft,
+  ArrowRight,
   BarChart3,
   Bell,
   Bot,
@@ -233,7 +235,25 @@ export function App() {
     refreshAll();
   }, [refreshAll]);
 
-  // Subtle 3D spatial stage tilt tracking cursor
+  // Subtle 3D spatial stage tilt tracking cursor + arrow key section navigation
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (portal === 'command' && e.altKey && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
+        e.preventDefault();
+        const idx = NAV_ITEMS.findIndex((i) => i.id === section);
+        const nextIdx =
+          e.key === 'ArrowRight'
+            ? (idx + 1) % NAV_ITEMS.length
+            : (idx - 1 + NAV_ITEMS.length) % NAV_ITEMS.length;
+        setSection(NAV_ITEMS[nextIdx].id);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [portal, section]);
+
   useEffect(() => {
     if (!bg3D) {
       setStageTilt({ rx: 0, ry: 0 });
@@ -243,8 +263,8 @@ export function App() {
       const nx = (e.clientX / Math.max(1, window.innerWidth)) * 2 - 1;
       const ny = (e.clientY / Math.max(1, window.innerHeight)) * 2 - 1;
       setStageTilt({
-        rx: Number((-ny * 1.4).toFixed(2)),
-        ry: Number((nx * 1.6).toFixed(2)),
+        rx: Number((-ny * 1.1).toFixed(2)),
+        ry: Number((nx * 1.2).toFixed(2)),
       });
     };
     window.addEventListener('mousemove', onMove, { passive: true });
@@ -362,6 +382,11 @@ export function App() {
       'Avanigadda Delta Sector': [16.096, 80.864],
       'Kondapalli Riverbank': [16.6188, 80.531],
       'Tenali Canal Lowlands': [16.244, 80.641],
+      'Mumbai Relief Sector': [19.076, 72.8777],
+      'Chennai Coastal Sector': [13.0827, 80.2707],
+      'Guwahati Floodplain': [26.1445, 91.7362],
+      'Bhubaneswar Cyclone Belt': [20.2961, 85.8245],
+      'Hyderabad Staging Hub': [17.385, 78.4867],
     };
     const [destLat, destLng] = destMap[routeDest] || [16.462, 80.715];
     try {
@@ -456,23 +481,18 @@ export function App() {
   }, [inventory, invSearch]);
 
   const proposedOrders = orders.filter((o) => o.status === 'proposed');
+  const currentNavIdx = NAV_ITEMS.findIndex((i) => i.id === section);
+  const stepSection = (dir: -1 | 1) => {
+    const nextIdx = (currentNavIdx + dir + NAV_ITEMS.length) % NAV_ITEMS.length;
+    setSection(NAV_ITEMS[nextIdx].id);
+  };
 
   return (
-    <div className={`relative min-h-screen bg-transparent text-slate-100 flex flex-col spatial-3d-stage ${bg3D ? 'spatial-3d-active' : ''}`}>
+    <div className={`relative min-h-screen bg-transparent text-slate-100 flex flex-col ${bg3D ? 'spatial-3d-active' : ''}`}>
       <ThreeDBackground enabled={bg3D} />
-      <div
-        className="relative z-10 flex flex-col min-h-screen transition-transform duration-300 ease-out"
-        style={
-          bg3D
-            ? {
-                transform: `rotateX(${stageTilt.rx}deg) rotateY(${stageTilt.ry}deg)`,
-                transformStyle: 'preserve-3d',
-              }
-            : undefined
-        }
-      >
-      {/* Top Global Command Header */}
-      <header className="sticky top-0 z-50 border-b border-cyan-500/15 bg-[#060e22]/45 backdrop-blur-xl px-4 py-2.5 shadow-lg shadow-slate-950/30">
+
+      {/* Top Global Command Header (outside 3D perspective/transform so sticky & clicks work 100%) */}
+      <header className="sticky top-0 z-[800] border-b border-cyan-500/20 bg-[#060e22]/75 backdrop-blur-xl px-4 py-2.5 shadow-lg shadow-slate-950/40">
         <div className="max-w-[1600px] mx-auto flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <button
@@ -537,6 +557,31 @@ export function App() {
 
           {/* Auth & 3D Backdrop Controls */}
           <div className="flex items-center gap-2">
+            {portal === 'command' && (
+              <div className="hidden md:flex items-center gap-1 bg-slate-900/80 border border-slate-700/80 rounded-xl p-0.5">
+                <button
+                  type="button"
+                  onClick={() => stepSection(-1)}
+                  title="Previous Screen (Alt + Left Arrow)"
+                  aria-label="Previous Screen"
+                  className="p-1.5 rounded-lg hover:bg-cyan-500/20 text-slate-300 hover:text-cyan-300 cursor-pointer"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                </button>
+                <span className="text-[11px] font-semibold text-cyan-200 px-1.5 max-w-[130px] truncate">
+                  {NAV_ITEMS[currentNavIdx]?.label}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => stepSection(1)}
+                  title="Next Screen (Alt + Right Arrow)"
+                  aria-label="Next Screen"
+                  className="p-1.5 rounded-lg hover:bg-cyan-500/20 text-slate-300 hover:text-cyan-300 cursor-pointer"
+                >
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
             <button
               onClick={() => setBg3D((v) => !v)}
               title="Toggle 3D Tactical Background"
@@ -550,19 +595,35 @@ export function App() {
               <span className="hidden sm:inline">{bg3D ? '3D Mode' : '2D Mode'}</span>
             </button>
             {user ? (
-              <div className="flex items-center gap-2 bg-slate-900 border border-slate-700 rounded-xl px-3 py-1.5 text-xs">
-                <ShieldCheck className="w-4 h-4 text-emerald-400" />
-                <div>
-                  <div className="font-semibold text-white leading-none">{user.name}</div>
-                  <div className="text-[10px] text-cyan-400 uppercase">{user.role}</div>
-                </div>
+              <div className="flex items-center gap-2 bg-slate-900/90 border border-emerald-500/30 rounded-xl px-3 py-1.5 text-xs">
                 <button
-                  onClick={() => {
+                  type="button"
+                  onClick={() => setAuthModalOpen(true)}
+                  title="Switch Account / Role"
+                  className="flex items-center gap-2 text-left hover:opacity-85 cursor-pointer"
+                >
+                  <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <div>
+                    <div className="font-semibold text-white leading-none">{user.name}</div>
+                    <div className="text-[10px] text-cyan-400 uppercase">{user.role} • Switch</div>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await apiFetch('/auth/logout', { method: 'POST' });
+                    } catch {
+                      // best effort logout audit
+                    }
                     setToken(null);
                     setUser(null);
+                    setAuditLogs([]);
+                    setBannerMsg('Signed out securely.');
                   }}
                   title="Sign out"
-                  className="ml-1 text-slate-400 hover:text-rose-400 cursor-pointer"
+                  aria-label="Sign out"
+                  className="ml-1 p-1 rounded-md text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
                 >
                   <LogOut className="w-3.5 h-3.5" />
                 </button>
@@ -579,6 +640,17 @@ export function App() {
         </div>
       </header>
 
+      {/* 3D Spatial Workspace Stage (kept below header & modals) */}
+      <div
+        className="relative z-10 flex-1 flex flex-col transition-transform duration-300 ease-out"
+        style={
+          bg3D
+            ? {
+                transform: `perspective(1800px) rotateX(${stageTilt.rx}deg) rotateY(${stageTilt.ry}deg)`,
+              }
+            : undefined
+        }
+      >
       {/* Portal Views */}
       {portal === 'citizen' ? (
         <main className="flex-1">
@@ -701,7 +773,7 @@ export function App() {
                       ].map((m) => {
                         const Icon = m.icon;
                         return (
-                          <div key={m.label} className="rounded-xl border border-slate-800 bg-[#0b152b] p-4 flex items-center justify-between">
+                          <div key={m.label} className="kpi-3d-card rounded-xl border border-slate-800 bg-[#0b152b] p-4 flex items-center justify-between">
                             <div>
                               <div className="text-[11px] text-slate-400">{m.label}</div>
                               <div className="text-2xl font-extrabold text-white mt-1">{m.val}</div>
@@ -1254,6 +1326,11 @@ export function App() {
                           <option value="Avanigadda Delta Sector">Avanigadda Delta Sector</option>
                           <option value="Kondapalli Riverbank">Kondapalli Riverbank</option>
                           <option value="Tenali Canal Lowlands">Tenali Canal Lowlands</option>
+                          <option value="Mumbai Relief Sector">Mumbai Relief Sector</option>
+                          <option value="Chennai Coastal Sector">Chennai Coastal Sector</option>
+                          <option value="Guwahati Floodplain">Guwahati Floodplain</option>
+                          <option value="Bhubaneswar Cyclone Belt">Bhubaneswar Cyclone Belt</option>
+                          <option value="Hyderabad Staging Hub">Hyderabad Staging Hub</option>
                         </select>
                       </div>
                       <div>
@@ -1468,15 +1545,17 @@ export function App() {
         </div>
       )}
 
+      </div>
       <AuthModal
         isOpen={authModalOpen}
         onClose={() => setAuthModalOpen(false)}
         onAuthenticated={(u) => {
           setUser(u);
+          setErrorMsg(null);
+          setBannerMsg(`Signed in as ${u.name} (${u.role.toUpperCase()}).`);
           refreshAll();
         }}
       />
-      </div>
     </div>
   );
 }

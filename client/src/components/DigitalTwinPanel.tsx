@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Play, RotateCcw, Sparkles, Zap } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Play, RotateCcw, Sparkles, Zap } from 'lucide-react';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Legend } from 'recharts';
 import { apiFetch } from '../services/api';
 import { AuthUser } from '../types';
@@ -144,12 +144,30 @@ export const DigitalTwinPanel: React.FC<DigitalTwinPanelProps> = ({ user, onRefr
 
           <div className="flex items-center gap-2">
             <button
+              onClick={() => runDemoStep(Math.max(1, currentStep - 1))}
+              disabled={loadingStep || currentStep <= 1}
+              title="Previous Demo Step"
+              aria-label="Previous Demo Step"
+              className="p-2 rounded-lg border border-slate-700 bg-slate-900 hover:bg-slate-800 disabled:opacity-40 text-cyan-300 cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+            </button>
+            <button
               onClick={() => runDemoStep(currentStep < 10 ? currentStep + 1 : 1)}
               disabled={loadingStep}
               className="px-4 py-2 rounded-lg bg-gradient-to-r from-blue-600 to-cyan-600 hover:from-blue-500 hover:to-cyan-500 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
             >
               <Play className="w-3.5 h-3.5" />
               {loadingStep ? 'Running...' : currentStep < 10 ? `Run Step ${currentStep + 1}` : 'Restart Step 1'}
+            </button>
+            <button
+              onClick={() => runDemoStep(currentStep < 10 ? currentStep + 1 : 1)}
+              disabled={loadingStep}
+              title="Next Demo Step"
+              aria-label="Next Demo Step"
+              className="p-2 rounded-lg border border-slate-700 bg-slate-900 hover:bg-slate-800 text-cyan-300 cursor-pointer"
+            >
+              <ArrowRight className="w-3.5 h-3.5" />
             </button>
             <button
               onClick={resetDemo}
