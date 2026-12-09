@@ -1,4 +1,4 @@
-const API_BASE = '/api';
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/$/, '');
 
 export function getToken(): string | null {
   return localStorage.getItem('reliefai_token');
@@ -29,13 +29,20 @@ export async function apiFetch<T>(path: string, options: RequestInit = {}): Prom
 
   const text = await res.text();
   let data: unknown = {};
+  let isJson = false;
   try {
     data = text ? JSON.parse(text) : {};
+    isJson = true;
   } catch {
     data = { error: text };
   }
 
   if (!res.ok) {
+    if (res.status === 404 && !isJson) {
+      throw new Error(
+        'Backend API (/api) was not found on this host. Run "npm run dev" locally or set VITE_API_BASE_URL to your deployed RELIEFAI backend URL.'
+      );
+    }
     const errMsg = (data as { error?: string })?.error || `Request failed (${res.status})`;
     throw new Error(errMsg);
   }
