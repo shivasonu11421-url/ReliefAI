@@ -1,0 +1,15 @@
+{
+  "name": "reliefai-platform",
+  "version": "1.0.0",
+  "private": true,
+  "description": "RELIEFAI - Intelligent Disaster Response & Autonomous Supply Chain Coordination Network",
+  "scripts": {
+    "dev": "concurrently -n API,WEB -c cyan,green \"npm --prefix server run dev\" \"npm --prefix client run dev\"",
+    "build": "npm --prefix server run build && npm --prefix client run build",
+    "start": "npm --prefix server run start",
+    "test": "npm --prefix server run test"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}

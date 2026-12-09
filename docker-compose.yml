@@ -1,0 +1,45 @@
+services:
+  postgres:
+    image: postgis/postgis:16-3.4
+    environment:
+      POSTGRES_DB: reliefai
+      POSTGRES_USER: reliefai
+      POSTGRES_PASSWORD: reliefai_dev_password
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./database/postgres_postgis_schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+
+  reliefai-api:
+    build:
+      context: ./server
+      dockerfile: Dockerfile
+    environment:
+      PORT: 4000
+      NODE_ENV: production
+      DATABASE_URL: postgresql://reliefai:reliefai_dev_password@postgres:5432/reliefai
+      REDIS_URL: redis://redis:6379
+      ENABLE_LIVE_EXTERNAL_APIS: "false"
+    ports:
+      - "4000:4000"
+    depends_on:
+      - postgres
+      - redis
+
+  reliefai-web:
+    build:
+      context: ./client
+      dockerfile: Dockerfile
+    ports:
+      - "5173:80"
+    depends_on:
+      - reliefai-api
+
+volumes:
+  pgdata:
