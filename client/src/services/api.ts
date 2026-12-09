@@ -37,12 +37,13 @@ export async function apiFetch<T>(path: string, options: RequestInit = {}): Prom
     data = { error: text };
   }
 
+  if (!isJson) {
+    throw new Error(
+      `Backend API (${API_BASE}${path}) returned non-JSON content (HTTP ${res.status}). Start the backend locally with "npm run dev" or set VITE_API_BASE_URL in Vercel Environment Variables.`
+    );
+  }
+
   if (!res.ok) {
-    if (res.status === 404 && !isJson) {
-      throw new Error(
-        'Backend API (/api) was not found on this host. Run "npm run dev" locally or set VITE_API_BASE_URL to your deployed RELIEFAI backend URL.'
-      );
-    }
     const errMsg = (data as { error?: string })?.error || `Request failed (${res.status})`;
     throw new Error(errMsg);
   }

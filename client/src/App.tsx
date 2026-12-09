@@ -193,23 +193,23 @@ export function App() {
         apiFetch<{ useLiveExternalApis: boolean }>('/settings'),
       ]);
 
-      setMetrics(ov.metrics);
-      setModeLabel(ov.mode);
-      setEvents(ov.events);
-      setZones(ov.zones);
-      setWeatherAlerts(ov.weatherAlerts);
-      setShelters(ov.shelters);
-      setRoutes(ov.routes);
-      setRequests(sosRes.requests);
-      setInventory(invRes.inventory);
-      setSuppliers(supRes.suppliers);
-      setWarehouses(supRes.warehouses);
-      setVehicles(vehRes.vehicles);
-      setOrders(ordRes.orders);
-      setActivities(actRes.activities);
-      setNotifications(notRes.notifications);
-      setAnalytics(anaRes);
-      setUseLiveExternal(setRes.useLiveExternalApis);
+      setMetrics(ov?.metrics ?? null);
+      setModeLabel(ov?.mode || 'simulated_demo');
+      setEvents(Array.isArray(ov?.events) ? ov.events : []);
+      setZones(Array.isArray(ov?.zones) ? ov.zones : []);
+      setWeatherAlerts(Array.isArray(ov?.weatherAlerts) ? ov.weatherAlerts : []);
+      setShelters(Array.isArray(ov?.shelters) ? ov.shelters : []);
+      setRoutes(Array.isArray(ov?.routes) ? ov.routes : []);
+      setRequests(Array.isArray(sosRes?.requests) ? sosRes.requests : []);
+      setInventory(Array.isArray(invRes?.inventory) ? invRes.inventory : []);
+      setSuppliers(Array.isArray(supRes?.suppliers) ? supRes.suppliers : []);
+      setWarehouses(Array.isArray(supRes?.warehouses) ? supRes.warehouses : []);
+      setVehicles(Array.isArray(vehRes?.vehicles) ? vehRes.vehicles : []);
+      setOrders(Array.isArray(ordRes?.orders) ? ordRes.orders : []);
+      setActivities(Array.isArray(actRes?.activities) ? actRes.activities : []);
+      setNotifications(Array.isArray(notRes?.notifications) ? notRes.notifications : []);
+      setAnalytics(anaRes ?? null);
+      setUseLiveExternal(Boolean(setRes?.useLiveExternalApis));
 
       if (getToken()) {
         try {
@@ -489,6 +489,16 @@ export function App() {
   }, [inventory, invSearch]);
 
   const proposedOrders = orders.filter((o) => o.status === 'proposed');
+  const displayMetrics: OverviewMetrics = metrics || {
+    activeEmergencies: 0,
+    criticalSosRequests: 0,
+    availableSupplies: 0,
+    activeReliefVehicles: 0,
+    pendingDeliveries: 0,
+    completedDeliveries: 0,
+    affectedRegions: 0,
+    estimatedPeopleRequiringAssistance: 0,
+  };
   const currentNavIdx = NAV_ITEMS.findIndex((i) => i.id === section);
   const stepSection = (dir: -1 | 1) => {
     const nextIdx = (currentNavIdx + dir + NAV_ITEMS.length) % NAV_ITEMS.length;
@@ -750,7 +760,7 @@ export function App() {
             ) : (
               <>
                 {/* 1. EMERGENCY OVERVIEW */}
-                {section === 'overview' && metrics && (
+                {section === 'overview' && (
                   <div className="space-y-6">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div>
@@ -770,14 +780,14 @@ export function App() {
                     {/* 8 Key Metric Cards */}
                     <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
                       {[
-                        { label: 'Active Emergencies', val: metrics.activeEmergencies, icon: Flame, color: 'text-rose-400' },
-                        { label: 'Critical SOS Requests', val: metrics.criticalSosRequests, icon: AlertTriangle, color: 'text-amber-400' },
-                        { label: 'Available Supplies (Units)', val: metrics.availableSupplies.toLocaleString(), icon: Boxes, color: 'text-cyan-400' },
-                        { label: 'Active Relief Vehicles', val: metrics.activeReliefVehicles, icon: Truck, color: 'text-blue-400' },
-                        { label: 'Pending Deliveries', val: metrics.pendingDeliveries, icon: Compass, color: 'text-purple-400' },
-                        { label: 'Completed Deliveries', val: metrics.completedDeliveries, icon: CheckCircle2, color: 'text-emerald-400' },
-                        { label: 'Affected Regions', val: metrics.affectedRegions, icon: MapPin, color: 'text-orange-400' },
-                        { label: 'Est. People Requiring Aid', val: metrics.estimatedPeopleRequiringAssistance.toLocaleString(), icon: Users, color: 'text-sky-300' },
+                        { label: 'Active Emergencies', val: displayMetrics.activeEmergencies, icon: Flame, color: 'text-rose-400' },
+                        { label: 'Critical SOS Requests', val: displayMetrics.criticalSosRequests, icon: AlertTriangle, color: 'text-amber-400' },
+                        { label: 'Available Supplies (Units)', val: displayMetrics.availableSupplies.toLocaleString(), icon: Boxes, color: 'text-cyan-400' },
+                        { label: 'Active Relief Vehicles', val: displayMetrics.activeReliefVehicles, icon: Truck, color: 'text-blue-400' },
+                        { label: 'Pending Deliveries', val: displayMetrics.pendingDeliveries, icon: Compass, color: 'text-purple-400' },
+                        { label: 'Completed Deliveries', val: displayMetrics.completedDeliveries, icon: CheckCircle2, color: 'text-emerald-400' },
+                        { label: 'Affected Regions', val: displayMetrics.affectedRegions, icon: MapPin, color: 'text-orange-400' },
+                        { label: 'Est. People Requiring Aid', val: displayMetrics.estimatedPeopleRequiringAssistance.toLocaleString(), icon: Users, color: 'text-sky-300' },
                       ].map((m) => {
                         const Icon = m.icon;
                         return (
